@@ -89,6 +89,7 @@
       title:{early_checkin:"Early check-in", late_checkout:"Late check-out", extra_night:"Extra night", extra_guest:"Extra guest", pet_fee:"Pet fee", early_11am:"Early check-in (11 AM)", late_4pm:"Late check-out (4 PM)", late_delux:"Late Special Deluxe", early_delux:"Early Special Deluxe", birthday:"Birthday package"},
       each:"one-time",
       hold:"You’ll only be <b>authorized</b> now — we charge the card <b>only when our team approves</b>. If we can’t accommodate it, the hold is released and you’re not charged.",
+      holdAuto:"You’ll be <b>authorized</b> now. As soon as we <b>extend your reservation</b> the charge goes through — no separate approval needed. If that night is no longer available, the hold is released and you’re not charged.",
       timeLabel:{early_checkin:"Desired check-in time", late_checkout:"Desired check-out time", extra_night:"Note (optional)", birthday:"Choose your package", late_delux:"Choose your time", early_delux:"Choose your arrival time"},
       timePh:"e.g. 2:00 PM",
       pay:"Pay & request",
@@ -108,6 +109,7 @@
       title:{early_checkin:"Early check-in", late_checkout:"Late check-out", extra_night:"Noche extra", extra_guest:"Huésped adicional", pet_fee:"Tarifa de mascota", early_11am:"Early check-in (11 AM)", late_4pm:"Late check-out (4 PM)", late_delux:"Late Special Deluxe", early_delux:"Early Special Deluxe", birthday:"Paquete de cumpleaños"},
       each:"pago único",
       hold:"Por ahora solo se <b>autoriza</b> — cobramos la tarjeta <b>únicamente cuando el equipo aprueba</b>. Si no podemos acomodarlo, la retención se libera y no se te cobra.",
+      holdAuto:"Por ahora solo se <b>autoriza</b>. En cuanto <b>extendemos tu reserva</b> se aplica el cobro — sin una aprobación aparte. Si esa noche ya no está disponible, la retención se libera y no se te cobra.",
       timeLabel:{early_checkin:"Hora de entrada deseada", late_checkout:"Hora de salida deseada", extra_night:"Nota (opcional)", birthday:"Elige tu paquete", late_delux:"Elige tu hora", early_delux:"Elige tu hora de entrada"},
       timePh:"ej. 2:00 PM",
       pay:"Pagar y solicitar",
@@ -195,7 +197,7 @@
       '<h1>'+esc(kind==="extra_night" ? (info.service||t().title[kind]) : (t().title[kind]||info.service))+'</h1>'+
       '<p class="prop">'+esc(info.propertyName||"")+'</p>'+
       priceHtml+
-      ((isFull || info.immediate) ? '' : '<div class="hold">'+t().hold+'</div>')+
+      ((isFull || info.immediate) ? '' : '<div class="hold" id="holdNote">'+((tiers && tiers[preIdx] && tiers[preIdx].minutes>=9998) ? t().holdAuto : t().hold)+'</div>')+
       controlHtml+
       '<button id="pay">'+esc(t().pay)+'</button>'+
       '<div class="err" id="err" style="display:none"></div>'+
@@ -210,6 +212,12 @@
       var r=document.querySelector('input[name="tsel"]:checked');
       return r? +r.value : 0;
     }
+    // Las opciones que EXTIENDEN la reserva (before-1pm=9998, after-hours=9999) se procesan al pagar,
+    // sin aprobación aparte → el aviso de retención cambia al elegirlas. Los tramos normales usan el
+    // aviso estándar ("cuando el equipo aprueba").
+    var holdNoteEl=document.getElementById("holdNote");
+    function refreshHold(){ if(!holdNoteEl||!tiers) return; var tr=tiers[selectedTierIdx()]; holdNoteEl.innerHTML = (tr && tr.minutes>=9998) ? t().holdAuto : t().hold; }
+    if(tiers && holdNoteEl){ var _radios=document.querySelectorAll('input[name="tsel"]'); for(var _ri=0;_ri<_radios.length;_ri++){ _radios[_ri].addEventListener('change', refreshHold); } if(selEl && selEl.tagName==="SELECT"){ selEl.addEventListener('change', refreshHold); } refreshHold(); }
     var btn=document.getElementById("pay"), err=document.getElementById("err");
     btn.onclick=function(){
       btn.disabled=true; err.style.display="none";
