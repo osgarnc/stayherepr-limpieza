@@ -80,6 +80,7 @@
   var status = qs.get("status") || "";
   var urlKind = qs.get("kind") || "";
   var urlImm = qs.get("imm") || ""; // "1" si el checkout fue cobro inmediato (para el mensaje de éxito)
+  var urlExt = qs.get("ext") || ""; // "1" si es una opción que EXTIENDE la reserva (before-1pm / after-hours)
   var body = document.getElementById("body");
 
   // Diccionario bilingüe. El idioma llega del backend (info.language); default en.
@@ -97,6 +98,7 @@
       okTitle:"Thank you!",
       okMsg:"Your payment is authorized. We’ll confirm your service as soon as our team approves it. 🙂",
       okImmediate:"Your payment is confirmed — you’re all set. Thank you! 🙂",
+      okExtend:"Your payment is authorized — we’re extending your reservation now and you’ll get a confirmation shortly. 🙂",
       cancelTitle:"Payment not completed",
       cancelMsg:"No problem — you can complete it whenever you’re ready.",
       retry:"Try again",
@@ -117,6 +119,7 @@
       okTitle:"¡Gracias!",
       okMsg:"Tu pago quedó autorizado. Confirmamos tu servicio en cuanto el equipo lo apruebe. 🙂",
       okImmediate:"Tu pago quedó confirmado. ¡Gracias! 🙂",
+      okExtend:"Tu pago quedó autorizado — estamos extendiendo tu reserva ahora y te confirmamos en seguida. 🙂",
       cancelTitle:"Pago no completado",
       cancelMsg:"Sin problema — puedes completarlo cuando gustes.",
       retry:"Reintentar",
@@ -241,7 +244,7 @@
   if(!token){ showMsg("🔗", "Stay Here PR", T.en.badToken, false); return; }
 
   // Pantallas de retorno: se muestran de inmediato (el pago ya ocurrió; no dependen de la red).
-  if(status==="success"){ showMsg("✅", t().okTitle, okMsgFor(urlKind, urlImm==="1"?true:(urlImm==="0"?false:undefined)), false); return; }
+  if(status==="success"){ showMsg("✅", t().okTitle, urlExt==="1" ? t().okExtend : okMsgFor(urlKind, urlImm==="1"?true:(urlImm==="0"?false:undefined)), false); return; }
   if(status==="cancel"){ showMsg("↩️", t().cancelTitle, t().cancelMsg, true); return; }
 
   // Vista principal: pedimos idioma + detalles para mostrar servicio y precio antes de pagar.
@@ -254,7 +257,7 @@
       return;
     }
     L = info.language==="es" ? "es" : "en"; document.documentElement.lang=L;
-    if(info.payStatus==="authorized"||info.payStatus==="captured"){ showMsg("✅", t().okTitle, okMsgFor(info.kind, info.immediate), false); return; }
+    if(info.payStatus==="authorized"||info.payStatus==="captured"){ showMsg("✅", t().okTitle, info.autoExtend ? t().okExtend : okMsgFor(info.kind, info.immediate), false); return; }
     renderForm(info);
   }).catch(function(){ showMsg("⚠️","Stay Here PR", t().genErr, false); });
 })();
