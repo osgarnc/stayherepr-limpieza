@@ -4689,8 +4689,14 @@ function recDatosProp(o,p,mes){
   // plataforma no devolvió. Lo que pagó y se le devolvió al huésped no mueve su
   // pago y lo confundía, así que no va. Las que dejaron dinero retenido salen
   // arriba en cancDet, con el mismo detalle que una estadía.
+  // Cancelaciones que se le pagan como estadía: ya salen arriba con sus números,
+  // así que aquí va solo la nota, para que el dueño entienda por qué una reserva
+  // cancelada se le está pagando.
+  const cancNotas=(p.cancellations||[]).filter(function(c){return c.solo_nota;})
+    .map(function(c){return [String(c.check_in||''),String(c.guest||''),String(c.source||''),
+      String(c.nota||'Cancellation policy in place')];});
   const canc=(p.cancellations||[]).filter(function(c){
-    return !((Number(c.kept)||0)>0)&&Number(c.fee_dueno||0)>0;}).map(function(c){
+    return !c.solo_nota&&!((Number(c.kept)||0)>0)&&Number(c.fee_dueno||0)>0;}).map(function(c){
     return [String(c.check_in||''),String(c.guest||''),String(c.source||''),
       Number((Number(c.fee_dueno)||0).toFixed(2))];
   });
@@ -4702,7 +4708,7 @@ function recDatosProp(o,p,mes){
   resumen.push(['Owners Deposit',Number((Number(p.payout)||0).toFixed(2))]);
   return {owner:o.name,prop:p.property_name,mes:mes,pct:p.commission_pct,
     enc:REC_COLS.map(function(c){return c.t;}),filas:filas,totales:totales,
-    gastos:gastos,gastosTot:gastosTot,canc:canc,
+    gastos:gastos,gastosTot:gastosTot,canc:canc,cancNotas:cancNotas,
     cancDet:cancDet,cancDetTot:cancDetTot,resumen:resumen};
 }
 // El logo se carga una sola vez y se guarda como data URI, que es lo que pide
@@ -4879,6 +4885,10 @@ async function recExcelProp(oi,pi){
     d.cancDet.forEach(function(c){aoa.push(c);});
     aoa.push(d.cancDetTot);aoa.push([]);
   }
+  if((d.cancNotas||[]).length){
+    aoa.push(['Cancellations'],['Check In','Guest','Channel','Note']);
+    d.cancNotas.forEach(function(x){aoa.push(x);});aoa.push([]);
+  }
   if(d.canc.length){
     aoa.push(['Cancellations · processing fee charged to you'],
       ['Check In','Guest','Channel','Processing Fee']);
@@ -4970,6 +4980,7 @@ function recTablaPdf(doc,d,y0){
     y=doc.lastAutoTable.finalY+16;
   }
   bloque('Additional Expenses/Income',['Date','Description','Billable?','Amount'],d.gastos,d.gastosTot||[]);
+  bloque('Cancellations',['Check In','Guest','Channel','Note'],d.cancNotas||[]);
   bloque('Cancellations · processing fee charged to you',
     ['Check In','Guest','Channel','Processing Fee'],d.canc);
   doc.autoTable({startY:y,body:d.resumen.map(function(r){return [r[0],_recCont(r[1])];}),
@@ -5064,6 +5075,10 @@ function _recHojaProp(X,wb,dp,usados){
     aoa.push(['Cancellations'],dp.enc);
     dp.cancDet.forEach(function(c){aoa.push(c);});
     aoa.push(dp.cancDetTot);aoa.push([]);
+  }
+  if((dp.cancNotas||[]).length){
+    aoa.push(['Cancellations'],['Check In','Guest','Channel','Note']);
+    dp.cancNotas.forEach(function(x){aoa.push(x);});aoa.push([]);
   }
   if(dp.canc.length){
     aoa.push(['Cancellations · processing fee charged to you'],
@@ -5489,8 +5504,16 @@ async function renderRecReport(){
           // habría pagado, o con "no processing fee of ours", y las leía como plata
           // que se le debe o se le quita. Las que dejaron dinero retenido van en su
           // propia tabla, con el mismo detalle que una estadía.
-          const cancRows=(p.cancellations||[]).filter(function(c){
-            return !((Number(c.kept)||0)>0)&&Number(c.fee_dueno||0)>0;}).map(function(c){
+          // Nota de la cancelación que se paga como estadía: sin montos, solo el
+          // porqué. Sus números ya están en la tabla de arriba.
+          const cancNota=(p.cancellations||[]).filter(function(c){return c.solo_nota;})
+            .map(function(c){
+              return '<div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;padding:2px 0;color:var(--ink-soft)">'+
+                '<span>✕ '+esc(c.guest||'—')+' <span class="muted">'+esc(c.check_in)+'→'+esc(c.check_out)+'</span></span>'+
+                '<span class="muted" style="font-size:11px">'+esc(c.source||'')+' · '+esc(c.nota||'Cancellation policy in place')+'</span></div>';
+            }).join('');
+          const cancRows=cancNota+(p.cancellations||[]).filter(function(c){
+            return !c.solo_nota&&!((Number(c.kept)||0)>0)&&Number(c.fee_dueno||0)>0;}).map(function(c){
             const fee=Number(c.fee_cobro||0),fd=Number(c.fee_dueno||0);
             return '<div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;padding:2px 0;color:var(--ink-soft)">'+
               '<span>✕ '+esc(c.guest||'—')+' <span class="muted">'+esc(p.property_name||'')+' · '+esc(c.check_in)+'→'+esc(c.check_out)+'</span></span>'+
