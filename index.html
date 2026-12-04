@@ -1140,7 +1140,7 @@ async function loadAll(){
         before:!!i.photo_before,after:!!i.photo_after,pathBefore:i.photo_before,pathAfter:i.photo_after,
         bedPhotos:(i.bed_photos&&i.bed_photos.length)?i.bed_photos:[],
         damage:i.damage_note||'',damagePhoto:!!i.damage_photo,pathDamage:i.damage_photo,
-        pathsDamage:((i.damage_photos&&i.damage_photos.length)?i.damage_photos:(i.damage_photo?[i.damage_photo]:[])),damageStatus:i.damage_status||'pending',rate:Number(i.rate_applied),
+        pathsDamage:((i.damage_photos&&i.damage_photos.length)?i.damage_photos:(i.damage_photo?[i.damage_photo]:[])),damageStatus:i.damage_status||'pending',rate:Number(i.rate_applied),minutes:(i.minutes==null?null:Number(i.minutes)),
         earlyCheckin:Number(i.early_checkin||0),lateCheckout:Number(i.late_checkout||0),extraGuest:Number(i.extra_guest||0),laundry:Number(i.laundry||0),
         earlyStatus:i.early_status||'pending',lateStatus:i.late_status||'pending',guestStatus:i.guest_status||'pending'}));
       return {id:s.id,type:'service',staff:s.professional_id,date:s.date,items,total:Number(s.total),status:s.status,paid:s.paid,archivedAt:s.archived_at};
@@ -1731,6 +1731,51 @@ async function emergencyToggle(){
 }
 let selection={};
 function ensureSel(pid){if(!selection[pid])selection[pid]={cleaning:false,bedFiles:[],damageOn:false,damage:'',damageFiles:[],earlyCheckin:false,lateCheckout:false,extraGuest:false,gastos:[]};return selection[pid];}
+// ---------------------------------------------------------------------------
+// Reloj de la limpieza: minutos REALES por propiedad.
+// La cleaner toca "Empecé" al llegar y "Terminé" al salir. Vive aparte de
+// `selection` y se guarda en el celular, así que si se recarga la app o se
+// bloquea la pantalla el reloj no se pierde. Si no lo usa, no se inventa nada:
+// los minutos se guardan en null.
+const RELOJ_KEY='limpReloj';
+let reloj={};
+try{reloj=JSON.parse(localStorage.getItem(RELOJ_KEY)||'{}')||{};}catch(_e){reloj={};}
+function relojGuarda(){try{localStorage.setItem(RELOJ_KEY,JSON.stringify(reloj));}catch(_e){}}
+function relojBotaViejo(){ // un reloj de otro día no mide nada: se bota
+  const hoy=todayISO();let toco=false;
+  for(const k in reloj){if(reloj[k].dia!==hoy){delete reloj[k];toco=true;}}
+  if(toco)relojGuarda();
+}
+function relojMinutos(pid){const r=reloj[pid];if(!r||!r.ini)return null;
+  return Math.max(0,Math.round(((r.fin||Date.now())-r.ini)/60000));}
+function relojTexto(m){if(m==null)return '';const h=Math.floor(m/60),mm=m%60;
+  return h?(h+'h '+String(mm).padStart(2,'0')+'m'):(mm+'m');}
+function relojEmpezar(pid){const r=reloj[pid];if(r&&r.ini&&!r.fin)return;
+  reloj[pid]={dia:todayISO(),ini:Date.now(),fin:null};relojGuarda();renderPropList();relojTicTac();}
+function relojTerminar(pid){const r=reloj[pid];if(!r||!r.ini||r.fin)return;
+  r.fin=Date.now();relojGuarda();renderPropList();}
+function relojReiniciar(pid){delete reloj[pid];relojGuarda();renderPropList();}
+let _relojTic=null;
+function relojTicTac(){ // refresca solo el número, no toda la lista (se perdería lo escrito)
+  if(_relojTic)return;
+  _relojTic=setInterval(function(){
+    let vivo=false;
+    for(const pid in reloj){const r=reloj[pid];if(r.ini&&!r.fin){vivo=true;
+      const el=document.getElementById('reloj-'+pid);if(el)el.textContent=relojTexto(relojMinutos(pid));}}
+    if(!vivo){clearInterval(_relojTic);_relojTic=null;}
+  },30000);
+}
+function relojBloque(pid){
+  const r=reloj[pid]||{},m=relojMinutos(pid);
+  if(!r.ini) return '<button onclick="relojEmpezar(\''+pid+'\')" style="width:100%;padding:12px;border:2px dashed var(--sea);border-radius:10px;background:#F1F9F8;color:var(--sea-deep);font-weight:700;font-size:14px;cursor:pointer;margin-bottom:10px">▶︎ Empecé a limpiar aquí</button>'+
+    '<div class="muted" style="font-size:11.5px;margin:-6px 0 10px;line-height:1.5">Tócalo al llegar y toca <b>Terminé</b> al salir. Es para saber cuánto tiempo toma de verdad cada propiedad.</div>';
+  if(!r.fin) return '<div style="display:flex;align-items:center;gap:10px;padding:10px;border:2px solid var(--sea);border-radius:10px;background:#F1F9F8;margin-bottom:10px">'+
+    '<span style="font-size:13.5px;color:var(--sea-deep)">⏱ Corriendo · <b id="reloj-'+pid+'">'+relojTexto(m)+'</b></span>'+
+    '<button onclick="relojTerminar(\''+pid+'\')" style="margin-left:auto;padding:8px 14px;border:0;border-radius:8px;background:var(--sea);color:#fff;font-weight:700;font-size:13px;cursor:pointer">■ Terminé</button></div>';
+  return '<div style="display:flex;align-items:center;gap:10px;padding:10px;border:1.5px solid var(--line);border-radius:10px;margin-bottom:10px">'+
+    '<span style="font-size:13.5px">⏱ <b>'+relojTexto(m)+'</b> medidos</span>'+
+    '<span onclick="relojReiniciar(\''+pid+'\')" class="muted" style="margin-left:auto;font-size:11.5px;text-decoration:underline;cursor:pointer">medir de nuevo</span></div>';
+}
 function toggleCleaning(pid){const s=ensureSel(pid);s.cleaning=!s.cleaning;renderPropList();}
 function addDamagePhoto(pid,file){if(!file)return;const s=ensureSel(pid);(s.damageFiles=s.damageFiles||[]).push(file);renderPropList();}
 function removeDamagePhoto(pid,idx){const s=ensureSel(pid);(s.damageFiles=s.damageFiles||[]).splice(idx,1);renderPropList();}
@@ -2006,6 +2051,7 @@ function renderPropList(){
         '<div class="chk">'+(on?'✓':'')+'</div>'+
       '</div>'+
       (on?('<div class="prop-detail">'+
+        relojBloque(p.id)+
         '<label style="display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointer;padding:10px;border:1.5px solid '+(s.cleaning?'var(--sea)':'var(--line)')+';border-radius:10px;background:'+(s.cleaning?'#F1F9F8':'#fff')+';margin-bottom:10px">'+
           '<input type="checkbox" '+(s.cleaning?'checked':'')+' onchange="toggleCleaning(\''+p.id+'\')" style="width:20px;height:20px;accent-color:var(--sea)">'+
           '<span style="flex:1;font-weight:600">🧹 Hice limpieza aquí</span><b>'+money(rate)+'</b>'+
@@ -2117,8 +2163,13 @@ async function submitAll(){
         if(!bedPaths.length){progDone();toast('No se pudieron subir las fotos de la cama de '+propName(pid)+'. Revisa tu conexión e intenta de nuevo.');return;}
         const dmgPaths=[];
         if(s.damageOn){for(let k=0;k<(s.damageFiles||[]).length;k++){const dp=await upload(base+'_dano'+(k+1)+extOf(s.damageFiles[k]),s.damageFiles[k]);if(dp)dmgPaths.push(dp);progStep('Subiendo daños · '+propName(pid));}}
+        const _rj=reloj[pid]||{};
         pendingItems.push({property_id:pid,
           rate_applied:(rates[currentStaff]||{})[pid]||0,
+          // Solo se guarda el tiempo si tocó los DOS botones. A medias no se mide.
+          started_at:(_rj.ini&&_rj.fin)?new Date(_rj.ini).toISOString():null,
+          finished_at:(_rj.ini&&_rj.fin)?new Date(_rj.fin).toISOString():null,
+          minutes:(_rj.ini&&_rj.fin)?relojMinutos(pid):null,
           bed_photos:bedPaths,photo_before:null,photo_after:bedPaths[0]||null,damage_note:(s.damageOn?s.damage.trim():'')||null,damage_photo:dmgPaths[0]||null,damage_photos:dmgPaths,
           early_checkin:s.earlyCheckin?(company.fee_early_checkin||0.01):0,
           late_checkout:s.lateCheckout?(company.fee_late_checkout||0.01):0,
@@ -2160,6 +2211,9 @@ async function submitAll(){
       }
     }
     progRender('¡Listo!');
+    // Los relojes de las propiedades enviadas ya cumplieron: se botan para que
+    // no se peguen a la próxima limpieza del mismo día.
+    ids.forEach(function(pid){delete reloj[pid];});relojGuarda();
     selection={};await loadAll();renderPropList();
     progDone();
     toast('✉️ Enviado a la administradora');
@@ -6165,7 +6219,7 @@ function renderInvoices(){
     let svc=0,exp=0;
     const lines=list.map(s=>{
       if(s.type==='service'){const st=subTotal(s);svc+=st;
-        const detail=s.items.map(function(i){const ex=extrasLabel(i);return '<div class="muted" style="font-size:11px;padding-left:14px;line-height:1.6">↳ '+propName(i.prop)+': base '+money(i.rate)+(ex.length?' · '+ex.join(' · '):'')+' = <b>'+money(itemTotal(i))+'</b></div>';}).join('');
+        const detail=s.items.map(function(i){const ex=extrasLabel(i);return '<div class="muted" style="font-size:11px;padding-left:14px;line-height:1.6">↳ '+propName(i.prop)+': base '+money(i.rate)+(ex.length?' · '+ex.join(' · '):'')+' = <b>'+money(itemTotal(i))+'</b>'+(i.minutes!=null?' · ⏱ '+relojTexto(i.minutes)+' ('+money(itemTotal(i)/(i.minutes/60))+'/h)':'')+'</div>';}).join('');
         return '<div class="inv-line"><span>Servicio · '+s.items.map(i=>propName(i.prop)).join(', ')+' <span class="muted">('+s.date+')</span> <span class="proof-link" style="font-size:11px" onclick="returnOneToInbox(\''+s.id+'\',true)">↩️ Regresar</span></span><span>'+money(st)+'</span></div>'+detail;}
       svc+=expServices(s);exp+=expMaterials(s);const glbl=s.customLines?('Factura libre'+(s.desc&&s.desc!=='Factura libre'?' · '+s.desc:'')):('Gasto · '+s.desc);return '<div class="inv-line"><span>'+glbl+' <span class="muted">('+s.date+')</span> <span class="proof-link" style="font-size:11px" onclick="returnOneToInbox(\''+s.id+'\',true)">↩️ Regresar</span></span><span>'+money(s.amount)+'</span></div>';
     }).join('');
@@ -7011,6 +7065,12 @@ function openModal(title,inner){const ov=document.createElement('div');ov.classN
 function imgOr(url,fake){return url?evTag(url,'width:100%;height:150px;object-fit:cover;border-radius:12px'):'<div class="fakeimg '+fake+'">Sin foto</div>';}
 function extrasLabel(i){const p=[];if((i.earlyCheckin||0)>0)p.push('Early Check-in '+money(i.earlyCheckin));if((i.lateCheckout||0)>0)p.push('Late Check-out '+money(i.lateCheckout));if((i.extraGuest||0)>0)p.push('Extra huésped '+money(i.extraGuest));if((i.laundry||0)>0)p.push('Lavandería '+money(i.laundry));return p;}
 function itemTotal(i){return (i.rate||0)+(i.earlyCheckin||0)+(i.lateCheckout||0)+(i.extraGuest||0)+(i.laundry||0);}
+// Minutos reales de la limpieza y lo que salio la hora. Si la cleaner no uso el
+// reloj no sale nada: no se estima.
+function minutosTag(i){
+  if(i.minutes==null||!(i.minutes>0))return '';
+  return '<span style="margin-left:8px;background:#F1F9F8;border:1px solid var(--sea);color:var(--sea-deep);font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;white-space:nowrap">⏱ '+relojTexto(i.minutes)+' · '+money(itemTotal(i)/(i.minutes/60))+'/h</span>';
+}
 function subTotal(s){return s.type==='service'?(s.items||[]).reduce((a,i)=>a+itemTotal(i),0):Number(s.amount||0);}
 // Texto buscable de un envío (persona · fecha · detalle) para los filtros de búsqueda.
 function subSearchText(s){
@@ -7041,7 +7101,7 @@ async function viewService(id){const s=subs.find(x=>x.id===id);
       '</div>';
     }
     return '<div style="margin-bottom:16px">'+
-      '<div style="font-weight:700;margin-bottom:6px">'+propName(i.prop)+' — '+money(itemTotal(i))+(ex.length?'<div class="muted" style="font-weight:400;font-size:12px">Base '+money(i.rate)+' · '+ex.join(' · ')+'</div>':'')+'</div>'+
+      '<div style="font-weight:700;margin-bottom:6px">'+propName(i.prop)+' — '+money(itemTotal(i))+minutosTag(i)+(ex.length?'<div class="muted" style="font-weight:400;font-size:12px">Base '+money(i.rate)+' · '+ex.join(' · ')+'</div>':'')+'</div>'+
       photosHtml+
       (i.damage||dmgs.length?'<div class="note" style="margin-top:8px;border-color:#e5b6a6;background:#fbeee8"><b style="color:var(--coral)">⚠️ Daño:</b> '+(i.damage||'')+(dmgs.length>1?' <span class="muted">('+dmgs.length+' fotos)</span>':'')+'</div>'+'<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">'+dmgs.map(du=>evTag(du,'width:calc(50% - 3px);height:130px;object-fit:cover;border-radius:12px')).join('')+'</div>':'')+
     '</div>';
@@ -7090,6 +7150,7 @@ async function viewDamage(id,pid){const s=subs.find(x=>x.id===id);const i=s.item
     '<div class="muted" style="font-size:13px;margin-top:6px">Reportado por '+staffName(s.staff)+' · '+s.date+' · '+dmgs.length+' foto(s)</div>');}
 document.getElementById('today').textContent=todayISO();
 document.getElementById('svcDate').value=todayISO();
+relojBotaViejo();relojTicTac();  // un reloj de ayer no mide nada; y si quedó uno corriendo, que siga
 renderPropList();
 // Login stays up until authenticated. Enter submits.
 ['loginUser','loginPass'].forEach(id=>document.getElementById(id).addEventListener('keydown',e=>{if(e.key==='Enter')doLogin();}));
