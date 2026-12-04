@@ -3333,15 +3333,26 @@ function contArmarPaypal(rows,month){
       const objetivo=_c2(Math.abs(bruto));
       const p={source:'paypal',account_label:null,ref:'RETIRO '+retiro,pay_date:fecha,src_date:retiro,
         amount:objetivo,lines:[],unresolved:[],month};
-      // El barrido se lleva el saldo que había cuando se disparó, no todo lo
-      // acumulado: un cobro que entra minutos después cae en el retiro del día
-      // siguiente. Por eso consumimos en orden hasta llegar al monto exacto.
-      let acum=0,corte=buf.length;
-      for(let i=0;i<buf.length;i++){
-        acum=_c2(acum+_c2(_cNum(contGet(buf[i],['Gross']))+_cNum(contGet(buf[i],['Fee']))));
-        if(Math.abs(acum-objetivo)<0.005){corte=i+1;break;}
-      }
-      const mios=buf.slice(0,corte); buf=buf.slice(corte);
+      // El retiro barre TODO lo acumulado desde el retiro anterior. Antes se
+      // consumía en orden "hasta llegar al monto exacto", y cuando no llegaba
+      // justo se llevaba cobros que no le tocaban (el barrido del 15/10/2026 se
+      // comió los 446.01 de Ana Jones, que es del 01/11).
+      //
+      // La diferencia contra el monto del retiro NO es un error: es saldo.
+      //   positivo → plata de retiros anteriores que se quedó en PayPal y sale
+      //              ahora. Ya se reconoció en su mes: va a PayPal en tránsito,
+      //              no es ingreso nuevo (si se cuenta aquí, se cuenta dos veces).
+      //   negativo → parte de estos cobros NO salió y se va en el próximo retiro.
+      // La columna Balance de PayPal es la prueba: el retiro del 15/10 dejó
+      // 145.98 y el del 01/11 vació la cuenta (saldo 0.00).
+      const mios=buf.slice(); buf=[];
+      const delBuf=_c2(mios.reduce(function(a,m){
+        return _c2(a+_c2(_cNum(contGet(m,['Gross']))+_cNum(contGet(m,['Fee']))));},0));
+      const arrastre=_c2(objetivo-delBuf);
+      // Chequeo contra el saldo que reporta PayPal: saldo antes = saldo después
+      // + el retiro, y eso tiene que ser el acumulado más lo que ya estaba.
+      const saldoDespues=_c2(_cNum(contGet(r,['Balance'])));
+      p.__saldo=saldoDespues;p.__delBuf=delBuf;p.__arrastre=arrastre;
       for(const m of mios){
         const t=contGet(m,['Type']),g=contGet(m,['Name']),gb=_c2(_cNum(contGet(m,['Gross'])));
         const mf=_c2(_cNum(contGet(m,['Fee'])));
@@ -3383,6 +3394,21 @@ function contArmarPaypal(rows,month){
           partnerDe(contGet(m,['Transaction ID'])));
         p.lines=p.lines.concat(contSplitReserva(f,_c2(gb+mf-(sc?sc.amount:0)),''));
         if(sc)p.lines.push(sc);
+      }
+      // El saldo: con una regla aprendida se clasifica solo (PayPal en tránsito);
+      // sin ella sale como pendiente una vez y con "recordar" queda resuelto para
+      // todos los meses.
+      if(Math.abs(arrastre)>=0.005){
+        const etq='Saldo de PayPal en tránsito';
+        const nota=arrastre>0
+          ? 'saldo que dejó el retiro anterior y sale en este; ya se reconoció en su mes'
+          : 'parte de estos cobros no salió en este retiro: sale en el próximo';
+        const rg=contRegla(etq);
+        if(rg)p.lines.push({kind:rg.kind||'servicio',amount:arrastre,
+          property_id:rg.property_id||null,qbo_class_id:rg.qbo_class_id||null,
+          qbo_account_id:rg.qbo_account_id||null,
+          description:etq+' — '+nota+' (saldo en PayPal tras el retiro: '+_recN(saldoDespues)+')'});
+        else p.unresolved.push({label:etq,amount:arrastre,reason:nota});
       }
       out.push(p);
       continue;
