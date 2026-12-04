@@ -3561,6 +3561,21 @@ async function contGuardarPayouts(month,payouts){
     if(p.status==='posteado')posteados[[p.source,p.account_label||'',p.ref,p.pay_date].join('|')]=p;
     });
   const borrar=(prev||[]).filter(p=>p.status!=='posteado').map(p=>p.id);
+  // Antes de borrar: se rescatan los renglones que clasificó UNA PERSONA en los
+  // payouts que se van a rearmar, con la etiqueta del pendiente que cada uno
+  // resolvió. Sin esto "Cuadrar el mes" se llevaba por delante todo el trabajo
+  // manual del mes — en noviembre de 2026 desaparecieron seis prepagos de golpe
+  // y había que volver a clasificarlos uno por uno.
+  const aMano={};
+  if(borrar.length){
+    const {data:ml}=await sb.from('cont_payout_lines').select('*')
+      .in('payout_id',borrar).eq('manual',true);
+    (ml||[]).forEach(function(l){
+      const pp=(prev||[]).find(x=>x.id===l.payout_id);if(!pp)return;
+      const k=[pp.source,pp.account_label||'',pp.ref,pp.pay_date].join('|');
+      (aMano[k]=aMano[k]||[]).push(l);
+    });
+  }
   if(borrar.length)await sb.from('cont_payouts').delete().in('id',borrar);
 
   for(const p of payouts){
@@ -3589,6 +3604,31 @@ async function contGuardarPayouts(month,payouts){
       if(error)console.error(error);
     }
     p.status=estado;
+    // Y se reponen los renglones hechos a mano, sacando de los pendientes lo que
+    // ya resolvían para que el payout no vuelva a pedir lo mismo.
+    const previos=aMano[clave]||[];
+    if(previos.length){
+      const ls2=previos.map(function(l,i){
+        return {payout_id:ins.data.id,ord:5000+i,kind:l.kind,amount:l.amount,
+          property_id:l.property_id,qbo_class_id:l.qbo_class_id,qbo_account_id:l.qbo_account_id,
+          guest_name:l.guest_name,description:l.description,
+          manual:true,resolved_label:l.resolved_label};
+      });
+      const {error:e3}=await sb.from('cont_payout_lines').insert(ls2);
+      if(e3)console.error('renglones a mano',e3);
+      else{
+        const etq={};previos.forEach(function(l){if(l.resolved_label)etq[l.resolved_label]=1;});
+        const quedan=(p.unresolved||[]).filter(u=>!etq[u.label]);
+        const suma2=_c2(suma+previos.reduce((a,l)=>a+(Number(l.amount)||0),0));
+        const sinCls2=sinClase+previos.filter(l=>!l.qbo_class_id).length;
+        const bal2=Math.abs(suma2-p.amount)<0.005&&!quedan.length;
+        const est2=!bal2?'pendiente':(sinCls2?'sin_clase':'listo');
+        await sb.from('cont_payouts')
+          .update({matched:suma2,unresolved:quedan,status:est2}).eq('id',ins.data.id);
+        p.unresolved=quedan;p.status=est2;
+        console.log('payout',clave,'repuestos',previos.length,'renglones a mano');
+      }
+    }
   }
 }
 
@@ -3800,7 +3840,10 @@ async function contResolver(payoutId,ix){
     nuevas=contLineasReserva(fin,av,'').map(function(l){
       return {payout_id:payoutId,ord:999+ix,kind:l.kind,amount:l.amount,
         property_id:l.property_id,qbo_class_id:l.qbo_class_id,qbo_account_id:null,
-        guest_name:l.guest_name,description:l.description};
+        guest_name:l.guest_name,description:l.description,
+        // Queda marcado como hecho a mano, con la etiqueta del pendiente que
+        // resuelve: así "Cuadrar el mes" lo vuelve a poner en vez de borrarlo.
+        manual:true,resolved_label:u.label||null};
     });
     if(!nuevas.length){toast('Esa reserva no deja ningún renglón');return;}
     const sinCls=nuevas.filter(l=>!l.qbo_class_id).length;
@@ -3818,7 +3861,8 @@ async function contResolver(payoutId,ix){
     const {error}=await sb.from('cont_payout_lines').insert({
       payout_id:payoutId,ord:999+ix,kind:kv||'servicio',amount:av,property_id:pv,qbo_class_id:cls,
       qbo_account_id:cv||null,
-      guest_name:null,description:u.label+' — clasificado a mano'});
+      guest_name:null,description:u.label+' — clasificado a mano',
+      manual:true,resolved_label:u.label||null});
     if(error){console.error(error);toast('No se pudo añadir el renglón');return;}
   }
   // "recordar": la próxima vez que aparezca este texto, el motor lo hace solo.
