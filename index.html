@@ -7672,19 +7672,9 @@ async function storeLoadProp(pid){
   _st.shelves=sh.data||[]; _st.products=pr.data||[]; _st.sessions=se.data||[];
   // 📦 Inventario: saldo por artículo (vista ops_store_stock) + últimos movimientos.
   const [sk,mv]=await Promise.all([
-    sb.from('ops_store_stock').select('product_id,stock').eq('property_id',pid),
-    sb.from('ops_store_stock_moves').select('*').eq('property_id',pid).order('created_at',{ascending:false}).limit(150)]);
-  _st.stock={}; (sk.data||[]).forEach(r=>_st.stock[r.product_id]=r.stock); _st.moves=mv.data||[];
-  // 📈 Embudo: enlaces enviados (ops_store_welcomes) → abrieron/tocaron pagar (ops_store_events) → depositaron.
-  try{
-    const [wl,ev]=await Promise.all([
-      sb.from('ops_store_welcomes').select('lead_uid,sent_at,error').eq('property_id',pid).order('sent_at',{ascending:false}).limit(200),
-      sb.from('ops_store_events').select('lead_uid,event,created_at').eq('property_id',pid).order('created_at').limit(2000)]);
-    _st.welcomes=wl.data||[]; _st.events=ev.data||[];
-    const leads=[...new Set([..._st.welcomes.map(w=>w.lead_uid),..._st.events.map(e=>e.lead_uid).filter(Boolean)])];
-    _st.resvName={};
-    if(leads.length){ const {data:rv}=await sb.from('ops_reservations').select('lead_uid,guest_name,check_in,check_out').in('lead_uid',leads); (rv||[]).forEach(r=>_st.resvName[r.lead_uid]=r); }
-  }catch(_e){ _st.welcomes=[]; _st.events=[]; _st.resvName={}; }
+    sb.from('ops_store_stock').select('product_id,stock,display,storage').eq('property_id',pid),
+    sb.from('ops_store_stock_moves').select('*').eq('property_id',pid).order('created_at',{ascending:false}).limit(400)]);
+  _st.stock={}; (sk.data||[]).forEach(r=>_st.stock[r.product_id]={t:r.stock,d:r.display,s:r.storage}); _st.moves=mv.data||[];
   storeRender();
 }
 function stPrice(p){ if(p.price_cents!=null)return p.price_cents; const s=_st.shelves.find(x=>x.id===p.shelf_id); return s&&s.price_cents!=null?s.price_cents:null; }
@@ -7695,10 +7685,10 @@ function storeStatsHtml(){
   return box('Artículos activos',act.length)+box('Unidades al tope',units)+box('Venta al tope','$'+stD(sale))+box('Costo al tope','$'+stD(cost))+
     (noPrice?box('⚠️ Sin precio',noPrice):'');
 }
-function storeRender(){
-  const pid=_st.cur, c=_st.cfg[pid]||{}, body=document.getElementById('storeBody');
+// ⚙️ Ajustes y mensaje: activo/depósito/combinaciones, bienvenida e instrucciones, QR.
+function storeCfgHtml(c){
   const inp='padding:7px 8px;border:1.5px solid var(--line);border-radius:8px';
-  let h='<h3 style="margin:4px 0 10px;font-size:16px">'+opsEsc(stPropName(pid))+'</h3>';
+  let h='';
   h+='<div class="note" style="display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end;font-size:13.5px">'+
     '<label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:700"><input type="checkbox" '+(c.enabled?'checked':'')+' onchange="storeCfg(\'enabled\',this.checked)"> Activo para huéspedes (QR)</label>'+
     '<label title="0 = no se retiene nada: solo se guarda la tarjeta y al checkout se cobra lo consumido">Depósito $ <span class="muted" style="font-size:11px">(0 = solo tarjeta)</span><br><input style="'+inp+';width:80px" value="'+stD(c.deposit_cents)+'" onchange="storeCfg(\'deposit_cents\',this)"></label>'+
@@ -7720,11 +7710,19 @@ function storeRender(){
     '<div style="flex:1 1 220px"><b>QR del huésped</b> (fijo para esta propiedad)<br><a href="'+storeUrl(c)+'" target="_blank" style="font-size:12px;word-break:break-all">'+storeUrl(c)+'</a>'+
     (c.enabled?'':'<div style="color:#b45309;font-size:12.5px;margin-top:4px">⚠️ Está <b>inactivo</b>: al escanearlo el huésped verá "no disponible". Marca "Activo para huéspedes" cuando esté montado.</div>')+
     '<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button class="btn ghost sm" onclick="storePrintSign()">🖨️ Imprimir letrero</button><a class="btn ghost sm" href="'+storeUrl(c)+'" target="_blank" style="text-decoration:none">🔗 Abrir página</a></div></div></div>';
+  return h;
+}
+function storeRender(){
+  const pid=_st.cur, c=_st.cfg[pid]||{}, body=document.getElementById('storeBody');
+  const inp='padding:7px 8px;border:1.5px solid var(--line);border-radius:8px';
+  let h='<h3 style="margin:4px 0 10px;font-size:16px">'+opsEsc(stPropName(pid))+'</h3>';
   const vb=(v,l)=>'<button class="'+((_st.view||'cat')===v?'on':'')+'" onclick="_st.view=\''+v+'\';storeRender()">'+l+'</button>';
-  h+='<div class="tabs" style="margin:12px 0 4px">'+vb('cat','🛍️ Catálogo')+vb('inv','📦 Inventario')+vb('dep','💳 Depósitos'+(_st.sessions.filter(x=>x.status==='held').length?' ('+_st.sessions.filter(x=>x.status==='held').length+')':''))+vb('rep','📊 Reportes')+'</div>';
-  if(_st.view==='inv'){ body.innerHTML=h+storeInvHtml(); storeDrawQr(); return; }
-  if(_st.view==='dep'){ body.innerHTML=h+storeDepHtml(); storeDrawQr(); return; }
-  if(_st.view==='rep'){ body.innerHTML=h+'<div id="storeRep"><span class="muted">Cargando…</span></div>'; storeDrawQr(); storeRepLoad(); return; }
+  const nHeld=_st.sessions.filter(x=>x.status==='held').length;
+  h+='<div class="tabs" style="margin:4px 0 4px">'+vb('cfg','⚙️ Ajustes y mensaje')+vb('cat','🛍️ Catálogo')+vb('alm','🏬 Inventario en almacén')+vb('vit','🗄️ Inventario en vitrina')+vb('nev','🧊 Inventario en nevera')+vb('dep','💳 Depósitos'+(nHeld?' ('+nHeld+')':''))+vb('rep','📊 Reportes')+'</div>';
+  if(_st.view==='cfg'){ body.innerHTML=h+storeCfgHtml(c); storeDrawQr(); return; }
+  if(_st.view==='alm'||_st.view==='vit'||_st.view==='nev'){ body.innerHTML=h+storeInvHtml(_st.view); return; }
+  if(_st.view==='dep'){ body.innerHTML=h+storeDepHtml(); return; }
+  if(_st.view==='rep'){ body.innerHTML=h+'<div id="storeRep"><span class="muted">Cargando…</span></div>'; storeRepLoad(); return; }
   h+='<div id="storeStats" style="display:flex;flex-wrap:wrap;gap:8px;margin:12px 0">'+storeStatsHtml()+'</div>';
   h+='<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px"><button class="btn ghost sm" onclick="storeAddShelf()">➕ Piso / zona</button>'+
     (_st.shelves.length?'':'<button class="btn ghost sm" onclick="storeCopyFrom()">📋 Copiar catálogo de otra propiedad</button>')+
@@ -7768,7 +7766,6 @@ function storeRender(){
   });
   if(!_st.shelves.length) h+='<div class="note">Esta propiedad aún no tiene pisos. Añade uno o copia el catálogo de otra propiedad.</div>';
   body.innerHTML=h;
-  storeDrawQr();
 }
 // ── 📊 Reportes (mensuales, hora de PR) ───────────────────────────────────
 // 1) Consignación: lo que se le debe al suplidor = vendidas × costo CONGELADO en la venta.
@@ -7878,43 +7875,9 @@ function storeRepPrint(id){
   w.document.close();
 }
 
-// ── 📈 Embudo del minibar ────────────────────────────────────────────────
-function storeFunnelHtml(){
-  const ev=_st.events||[], wl=_st.welcomes||[], ses=_st.sessions||[];
-  const first=(lead,kind)=>{ const e=ev.find(x=>x.lead_uid===lead&&x.event===kind); return e?e.created_at:null; };
-  const leads=[...new Set([...wl.map(w=>w.lead_uid),...ev.map(e=>e.lead_uid).filter(Boolean)])];
-  const dep=lead=>ses.find(x=>x.lead_uid===lead&&['held','charged','released'].includes(x.status));
-  const nOpen=leads.filter(l=>first(l,'open')).length, nStart=leads.filter(l=>first(l,'start')).length, nDep=leads.filter(l=>dep(l)).length;
-  const anon=ev.filter(e=>!e.lead_uid&&e.event==='open').length;
-  const pct=(a,b)=>b?Math.round(a/b*100)+'%':'—';
-  const box=(k,v,sub)=>'<div style="flex:1 1 130px;padding:10px 12px;border:1.5px solid var(--line);border-radius:10px"><div class="muted" style="font-size:12px">'+k+'</div><div style="font-weight:800;font-size:17px">'+v+'</div>'+(sub?'<div class="muted" style="font-size:11.5px">'+sub+'</div>':'')+'</div>';
-  let h='<h3 style="margin:14px 0 6px;font-size:15px">📈 Embudo</h3><div style="display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px">'+
-    box('Recibieron el enlace',wl.length)+box('Abrieron la página',nOpen,pct(nOpen,wl.length)+' de los que lo recibieron')+
-    box('Tocaron "Abrir minibar"',nStart,pct(nStart,nOpen)+' de los que abrieron')+box('Dejaron depósito',nDep,pct(nDep,nStart)+' de los que tocaron pagar')+'</div>';
-  if(anon) h+='<div class="muted" style="font-size:12px;margin:-2px 0 8px">+ '+anon+' apertura(s) sin reserva activa identificada (p. ej. QR escaneado fuera de una estadía).</div>';
-  const t=iso=>iso?fmtLockDT(iso):'—';
-  h+='<div style="overflow:auto;margin-bottom:6px"><table><thead><tr><th>Huésped</th><th>Estadía</th><th>Enlace enviado</th><th>Abrió</th><th>Tocó pagar</th><th>Depositó</th></tr></thead><tbody>'+
-    (leads.map(l=>{ const r=_st.resvName[l]||{}, w=wl.find(x=>x.lead_uid===l), d=dep(l);
-      return '<tr><td>'+opsEsc(r.guest_name||'—')+'</td><td style="font-size:12px">'+(r.check_in?r.check_in+' → '+r.check_out:'—')+'</td><td style="font-size:12px">'+(w?t(w.sent_at)+(w.error?' ⚠️':''):'—')+'</td><td style="font-size:12px">'+t(first(l,'open'))+'</td><td style="font-size:12px">'+t(first(l,'start'))+'</td><td style="font-size:12px">'+(d?t(d.held_at||d.created_at):'—')+'</td></tr>'; }).join('')||
-     '<tr><td colspan="6" class="muted" style="padding:10px">Aún no hay datos.</td></tr>')+'</tbody></table></div>'+
-    '<p class="muted" style="font-size:12px;margin:0 0 12px">"Abrió" se mide desde el 5 de octubre de 2026; antes de esa fecha no se registraban las aperturas.</p>';
-  return h;
-}
-
 // ── 💳 Depósitos y dinero (pestaña propia) ────────────────────────────────
 function storeDepHtml(){
-  const ses=_st.sessions, now=new Date(Date.now()-4*3600e3), ym=now.toISOString().slice(0,7);
-  const held=ses.filter(x=>x.status==='held'), done=ses.filter(x=>x.charged_cents>0);
-  const sum=a=>a.reduce((t,x)=>t+(x||0),0);
-  const month=done.filter(x=>String(x.closed_at||'').slice(0,7)===ym);
-  const box=(k,v,sub)=>'<div style="flex:1 1 140px;padding:10px 12px;border:1.5px solid var(--line);border-radius:10px"><div class="muted" style="font-size:12px">'+k+'</div><div style="font-weight:800;font-size:17px">'+v+'</div>'+(sub?'<div class="muted" style="font-size:11.5px">'+sub+'</div>':'')+'</div>';
-  let h='<div style="display:flex;flex-wrap:wrap;gap:8px;margin:12px 0">'+
-    box('Retenido ahora','$'+stD(sum(held.map(x=>x.deposit_cents))),held.length+' estadía(s) con depósito')+
-    box('Cobrado este mes','$'+stD(sum(month.map(x=>x.charged_cents))),month.length+' cobro(s)')+
-    box('Cobrado total','$'+stD(sum(done.map(x=>x.charged_cents))),done.length+' cobro(s)')+
-    box('Estadías con minibar',ses.length,ses.filter(x=>x.status==='released').length+' sin consumo')+'</div>';
-  h+=storeFunnelHtml();
-  h+='<p class="muted" style="font-size:12.5px;margin:0 0 8px">Cada estadía en la que el huésped dejó depósito. <b>Retenido</b> = la retención sigue en la tarjeta (aún no se cobra). El cobro final lo aprueba Ingrid por Telegram.</p>';
+  let h='<div style="height:8px"></div>';
   const SST={held:'🟡 Retenido',charged:'✅ Cobrado',released:'↩️ Liberado',failed:'❌ Falló',canceled:'⛔ Cancelado'};
   h+='<div style="overflow:auto"><table><thead><tr><th>Fecha</th><th>Huésped</th><th style="text-align:center">Check-out</th><th style="text-align:center">Depósito</th><th style="text-align:center">Cobrado</th><th>Estado</th><th>Conteo</th></tr></thead><tbody>'+
     (_st.sessions.map(x=>'<tr><td>'+fmtLockDT(x.held_at||x.created_at)+'</td><td>'+opsEsc(x.guest_name||'(sin reserva identificada)')+(x.guest_email?'<div class="muted" style="font-size:11px">'+opsEsc(x.guest_email)+'</div>':'')+'</td><td style="text-align:center">'+(x.check_out||'—')+'</td><td style="text-align:center">$'+stD(x.deposit_cents)+'</td><td style="text-align:center">'+(x.charged_cents==null?'—':'$'+stD(x.charged_cents))+'</td><td>'+(SST[x.status]||x.status)+'</td><td style="font-size:12px">'+storeCountCell(x)+'</td></tr>').join('')||
@@ -7950,7 +7913,7 @@ function storeManualGroups(){
   sh.forEach(s=>{ const ps=pr.filter(p=>p.shelf_id===s.id); if(!ps.length) return;
     let g=groups.find(x=>x.name===s.name); if(!g) groups.push(g={name:s.name,location:s.location,items:[],shelfIds:[],refs:[]});
     g.shelfIds.push(s.id); if(s.ref_photo_path) g.refs.push({photo_path:s.ref_photo_path,created_at:s.ref_photo_at||'',session_id:null,shelf_id:s.id});
-    ps.forEach(p=>g.items.push({id:p.id,name:(p.name_en||p.name)+(s.zone?' · '+storeEnZone(s.zone):''),cents:(p.price_cents!=null?p.price_cents:(s.price_cents||0)),max:p.par_qty})); });
+    ps.forEach(p=>{ const r=_st.stock[p.id]; g.items.push({id:p.id,name:(p.name_en||p.name)+(s.zone?' · '+storeEnZone(s.zone):''),cents:(p.price_cents!=null?p.price_cents:(s.price_cents||0)),max:r==null?p.par_qty:Math.max(0,Math.min(r.d,p.par_qty))}); }); });
   return groups;
 }
 // Fotos por piso: la del conteo ANTERIOR (otra estadía o la de referencia) al lado de la de AHORA,
@@ -8189,59 +8152,78 @@ async function storeSessionPhotos(sid){
   }
   w.document.write(h+'</body>'); w.document.close();
 }
-// ── 📦 Inventario ──────────────────────────────────────────────────────────
-// Saldo = suma de movimientos (ops_store_stock_moves). "Conteo físico" fija el total (delta =
-// contado − saldo; 'initial' si el artículo nunca tuvo movimientos). "Entrada" suma mercancía
-// nueva; "Pérdida" resta dañados/vencidos. Las ventas las descuenta el bot al aprobar Ingrid.
-const STORE_MV={initial:'🟦 Inicial',adjust:'⚖️ Conteo físico',in:'📥 Entrada',sale:'🛒 Venta',loss:'🗑️ Pérdida'};
-function storeInvHtml(){
+// ── 📦 Inventario por lugar: 🏬 almacén · 🗄️ vitrina · 🧊 nevera ───────────────────────────
+// Libro ops_store_stock_moves con place = 'display' (vitrina/nevera, según el piso del artículo) o
+// 'storage' (almacén). Ventas salen de la exhibición y el bot repone solo desde el almacén
+// (traspaso 'transfer'). Conteo físico = fija lo que hay en ESE lugar (delta 'adjust').
+const STORE_MV={initial:'🟦 Inicial',adjust:'⚖️ Conteo físico',in:'📥 Entrada',sale:'🛒 Venta',loss:'🗑️ Pérdida',transfer:'🔁 Reposición'};
+const STORE_PLACE={alm:{loc:null,place:'storage',t:'Almacén'},vit:{loc:'vitrina',place:'display',t:'Vitrina'},nev:{loc:'nevera',place:'display',t:'Nevera'}};
+function stQ(p,place){ const r=_st.stock[p.id]; return r==null?null:(place==='storage'?r.s:r.d); }
+function storeInvHtml(view){
+  const V=STORE_PLACE[view], shOf={}; _st.shelves.forEach(s=>shOf[s.id]=s);
+  const inLoc=p=>!V.loc||((shOf[p.shelf_id]||{}).location||'vitrina')===V.loc;
+  const act=_st.products.filter(p=>p.active&&inLoc(p));
   const inp='padding:6px 7px;border:1.5px solid var(--line);border-radius:8px;width:62px;text-align:center';
-  const act=_st.products.filter(p=>p.active);
-  let units=0,sale=0,cost=0,low=0,unset=0;
-  act.forEach(p=>{ const st=_st.stock[p.id]; if(st==null){unset++;return;} units+=st; const pr=stPrice(p); if(pr!=null)sale+=pr*st; cost+=(p.cost_cents||0)*st; if(st<p.par_qty)low++; });
   const box=(k,v,c)=>'<div style="flex:1 1 120px;padding:10px 12px;border:1.5px solid '+(c||'var(--line)')+';border-radius:10px"><div class="muted" style="font-size:12px">'+k+'</div><div style="font-weight:800;font-size:17px">'+v+'</div></div>';
-  let h='<div style="display:flex;flex-wrap:wrap;gap:8px;margin:12px 0">'+box('Unidades en inventario',units)+box('Valor a precio de venta','$'+stD(sale))+box('Valor a costo','$'+stD(cost))+
-    box('Bajo el tope',low,low?'#f59e0b':null)+(unset?box('Sin inventario cargado',unset,'#f59e0b'):'')+'</div>';
-  h+='<p class="muted" style="font-size:12.5px;margin:0 0 8px"><b>Inventario</b> = todo lo que tienes (exhibición + almacén). <b>Tope</b> = lo que va en exhibición. Llena solo lo que cambió y toca <b>Guardar</b>: <b>Conteo físico</b> fija el total contado, <b>Entrada</b> suma mercancía nueva, <b>Pérdida</b> resta dañados o vencidos. Las ventas se descuentan solas cuando Ingrid aprueba el cobro.</p>';
-  h+='<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px"><input id="invNote" placeholder="Nota (opcional): ej. compra en Costco, pedido del suplidor…" style="flex:1 1 260px;padding:8px 10px;border:1.5px solid var(--line);border-radius:8px"><button class="btn sm" onclick="storeInvSave()">💾 Guardar cambios</button></div>';
+  let units=0,sale=0,low=0,neg=0;
+  act.forEach(p=>{ const q=stQ(p,V.place); if(q==null)return; if(q<0)neg++; units+=Math.max(0,q); const pr=stPrice(p); if(pr!=null)sale+=pr*Math.max(0,q);
+    if(V.place==='display'?q<p.par_qty:q<=0) low++; });
+  let h='<div style="display:flex;flex-wrap:wrap;gap:8px;margin:12px 0">'+box('Unidades en '+V.t.toLowerCase(),units)+box('Valor a precio de venta','$'+stD(sale))+
+    box(V.place==='display'?'Bajo el tope':'Agotados en almacén',low,low?'#f59e0b':null)+(neg?box('⚠️ En negativo',neg,'#ef4444'):'')+'</div>';
+  h+=V.place==='display'
+    ? '<p class="muted" style="font-size:12.5px;margin:0 0 8px"><b>Sistema</b> = lo que debería haber en la '+V.t.toLowerCase()+' ahora. <b>Debe haber</b> = el tope del catálogo. Cuenta lo que ves y ponlo en <b>Conteo físico</b> (la diferencia queda registrada como ajuste). <b>Reponer</b> pasa unidades del almacén a la '+V.t.toLowerCase()+'. Las ventas se descuentan solas y el sistema repone desde el almacén cuando la cleaner hace el conteo.</p>'
+    : '<p class="muted" style="font-size:12.5px;margin:0 0 8px">Lo que hay guardado fuera de la vitrina y la nevera. <b>Entrada</b> = compra nueva. <b>Conteo físico</b> = lo que cuentas en el almacén. <b>Pasar a exhibición</b> = lo que sacas para la vitrina o la nevera. Un número <span style="color:#b91c1c">rojo/negativo</span> significa que salió más de lo que el sistema sabía que entró: cuenta el almacén para corregirlo.</p>';
+  h+='<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px"><input id="invNote" placeholder="Nota (opcional): ej. compra en Costco, conteo del sábado…" style="flex:1 1 260px;padding:8px 10px;border:1.5px solid var(--line);border-radius:8px"><button class="btn sm" onclick="storeInvSave(\''+view+'\')">💾 Guardar cambios</button></div>';
   _st.shelves.forEach(s=>{
     const prods=act.filter(p=>p.shelf_id===s.id); if(!prods.length) return;
-    h+='<div style="margin:12px 0 4px;font-weight:800;font-size:14px">'+opsEsc(s.name+(s.zone?' · '+s.zone:''))+(s.category?' <span class="muted" style="font-weight:400">— '+opsEsc(s.category)+'</span>':'')+'</div>';
-    h+='<div style="overflow:auto"><table><thead><tr><th>SKU</th><th>Artículo</th><th style="text-align:center">Tope</th><th style="text-align:center">Inventario</th><th style="text-align:center">Almacén</th><th style="text-align:center">Conteo físico</th><th style="text-align:center">Entrada +</th><th style="text-align:center">Pérdida −</th></tr></thead><tbody>';
+    h+='<div style="margin:12px 0 4px;font-weight:800;font-size:14px">'+(V.place==='storage'?(STORE_LOC[s.location]||'').split(' ')[0]+' ':'')+opsEsc(s.name+(s.zone?' · '+s.zone:''))+(s.category?' <span class="muted" style="font-weight:400">— '+opsEsc(s.category)+'</span>':'')+'</div>';
+    h+='<div style="overflow:auto"><table><thead><tr><th>Artículo</th>'+
+      (V.place==='display'
+        ? '<th style="text-align:center">Debe haber</th><th style="text-align:center">Sistema</th><th style="text-align:center" title="Lo que queda en el almacén para reponer">Almacén</th><th style="text-align:center">Conteo físico</th><th style="text-align:center">Reponer +</th><th style="text-align:center">Pérdida −</th>'
+        : '<th style="text-align:center">En almacén</th><th style="text-align:center">Conteo físico</th><th style="text-align:center">Entrada +</th><th style="text-align:center">Pasar a exhibición →</th><th style="text-align:center">Pérdida −</th>')+'</tr></thead><tbody>';
     prods.forEach(p=>{
-      const st=_st.stock[p.id]; const lowp=st!=null&&st<p.par_qty;
-      const stc=st==null?'<span class="muted" title="Aún no tiene inventario cargado">—</span>':'<b style="font-size:15px;color:'+(lowp?'#b91c1c':'inherit')+'">'+st+'</b>';
-      const alm=st==null?'—':(st-p.par_qty<0?'<span style="color:#b91c1c">'+(st-p.par_qty)+'</span>':(st-p.par_qty));
-      h+='<tr><td class="muted" style="font-size:12px">'+opsEsc(p.sku||'')+'</td><td>'+opsEsc(p.name)+'</td><td style="text-align:center">'+p.par_qty+'</td><td style="text-align:center">'+stc+'</td><td style="text-align:center">'+alm+'</td>'+
-        '<td style="text-align:center"><input type="number" min="0" data-inv="count" data-id="'+p.id+'" style="'+inp+'" placeholder="'+(st==null?'total':st)+'"></td>'+
-        '<td style="text-align:center"><input type="number" min="0" data-inv="in" data-id="'+p.id+'" style="'+inp+'" placeholder="+"></td>'+
-        '<td style="text-align:center"><input type="number" min="0" data-inv="loss" data-id="'+p.id+'" style="'+inp+'" placeholder="−"></td></tr>';
+      const q=stQ(p,V.place), sq=stQ(p,'storage');
+      const red=q!=null&&(q<0||(V.place==='display'&&q<p.par_qty));
+      const qc=q==null?'<span class="muted" title="Aún no tiene inventario cargado">—</span>':'<b style="font-size:15px;color:'+(red?'#b91c1c':'inherit')+'">'+q+'</b>';
+      const f=(k,ph)=>'<td style="text-align:center"><input type="number" min="0" data-inv="'+k+'" data-id="'+p.id+'" style="'+inp+'" placeholder="'+ph+'"></td>';
+      h+='<tr><td>'+opsEsc(p.name)+(p.sku?' <span class="muted" style="font-size:11px">'+opsEsc(p.sku)+'</span>':'')+'</td>'+
+        (V.place==='display'
+          ? '<td style="text-align:center">'+p.par_qty+'</td><td style="text-align:center">'+qc+'</td><td style="text-align:center;color:'+(sq!=null&&sq<=0?'#b91c1c':'var(--muted)')+'">'+(sq==null?'—':sq)+'</td>'+f('count',q==null?'hay':q)+f('xfer','+')+f('loss','−')
+          : '<td style="text-align:center">'+qc+'</td>'+f('count',q==null?'hay':q)+f('in','+')+f('xfer','→')+f('loss','−'))+'</tr>';
     });
     h+='</tbody></table></div>';
   });
-  h+='<div style="margin-top:10px"><button class="btn sm" onclick="storeInvSave()">💾 Guardar cambios</button></div>';
-  const pn={}; _st.products.forEach(p=>pn[p.id]=p.name);
-  h+='<h3 style="margin:18px 0 6px;font-size:15px">📜 Movimientos</h3><div style="overflow:auto;max-height:420px"><table><thead><tr><th>Fecha</th><th>Artículo</th><th>Tipo</th><th style="text-align:center">Cant.</th><th>Nota</th><th>Por</th></tr></thead><tbody>'+
-    (_st.moves.map(m=>'<tr><td style="white-space:nowrap">'+fmtLockDT(m.created_at)+'</td><td>'+opsEsc(pn[m.product_id]||'(borrado)')+'</td><td>'+(STORE_MV[m.kind]||m.kind)+'</td><td style="text-align:center;font-weight:700;color:'+(m.qty<0?'#b91c1c':'#166534')+'">'+(m.qty>0?'+':'')+m.qty+'</td><td class="muted" style="font-size:12px">'+opsEsc(m.note||'')+'</td><td class="muted" style="font-size:12px">'+opsEsc(m.created_by||'')+'</td></tr>').join('')||
+  if(!act.length) h+='<div class="note">No hay artículos activos en la '+V.t.toLowerCase()+'.</div>';
+  else h+='<div style="margin-top:10px"><button class="btn sm" onclick="storeInvSave(\''+view+'\')">💾 Guardar cambios</button></div>';
+  const ids=new Set(act.map(p=>p.id)), pn={}; _st.products.forEach(p=>pn[p.id]=p.name);
+  const mv=_st.moves.filter(m=>ids.has(m.product_id)&&(m.place||'storage')===V.place);
+  h+='<h3 style="margin:18px 0 6px;font-size:15px">📜 Movimientos — '+V.t.toLowerCase()+'</h3><div style="overflow:auto;max-height:420px"><table><thead><tr><th>Fecha</th><th>Artículo</th><th>Tipo</th><th style="text-align:center">Cant.</th><th>Nota</th><th>Por</th></tr></thead><tbody>'+
+    (mv.map(m=>'<tr><td style="white-space:nowrap">'+fmtLockDT(m.created_at)+'</td><td>'+opsEsc(pn[m.product_id]||'(borrado)')+'</td><td>'+(STORE_MV[m.kind]||m.kind)+'</td><td style="text-align:center;font-weight:700;color:'+(m.qty<0?'#b91c1c':'#166534')+'">'+(m.qty>0?'+':'')+m.qty+'</td><td class="muted" style="font-size:12px">'+opsEsc(m.note||'')+'</td><td class="muted" style="font-size:12px">'+opsEsc(m.created_by||'')+'</td></tr>').join('')||
      '<tr><td colspan="6" class="muted" style="padding:10px">Aún no hay movimientos.</td></tr>')+'</tbody></table></div>';
   return h;
 }
-async function storeInvSave(){
+async function storeInvSave(view){
+  const V=STORE_PLACE[view]; if(!V) return;
   const note=(document.getElementById('invNote')||{}).value; const nt=(note||'').trim()||null;
   let who='Panel'; try{ const u=(await sb.auth.getUser()).data.user; if(u&&u.email) who=u.email.split('@')[0]; }catch(_e){}
-  const rows=[]; let bad=false;
+  const rows=[], short=[]; let bad=false;
+  const pn={}; _st.products.forEach(p=>pn[p.id]=p.name);
   document.querySelectorAll('#storeBody input[data-inv]').forEach(el=>{
     if(el.value==='') return; const n=parseInt(el.value,10); if(isNaN(n)||n<0){ bad=true; return; }
-    const id=el.dataset.id, k=el.dataset.inv, st=_st.stock[id];
-    if(k==='count'){ const d=n-(st||0); if(st==null) rows.push({kind:'initial',qty:n,id}); else if(d!==0) rows.push({kind:'adjust',qty:d,id}); }
-    else if(n>0) rows.push({kind:k,qty:k==='loss'?-n:n,id});
+    const id=el.dataset.id, k=el.dataset.inv, r=_st.stock[id], cur=r==null?null:(V.place==='storage'?r.s:r.d);
+    if(k==='count'){ const d=n-(cur||0); if(r==null) rows.push({id,kind:'initial',qty:n,place:V.place}); else if(d!==0) rows.push({id,kind:'adjust',qty:d,place:V.place}); }
+    else if(n===0) return;
+    else if(k==='in') rows.push({id,kind:'in',qty:n,place:V.place});
+    else if(k==='loss') rows.push({id,kind:'loss',qty:-n,place:V.place});
+    else if(k==='xfer'){ rows.push({id,kind:'transfer',qty:-n,place:'storage'},{id,kind:'transfer',qty:n,place:'display'}); if(n>Math.max(0,r?r.s:0)) short.push(pn[id]+' (almacén: '+(r?r.s:0)+')'); }
   });
   if(bad){ toast('Hay cantidades inválidas'); return; }
   if(!rows.length){ toast('No hay cambios'); return; }
-  const ins=rows.map(r=>({property_id:_st.cur,product_id:r.id,kind:r.kind,qty:r.qty,note:nt,created_by:who}));
+  if(short.length&&!confirm('El almacén no tiene suficiente según el sistema:\n• '+short.join('\n• ')+'\n\n¿Guardar igual? (El almacén quedará en negativo hasta que lo cuentes.)')) return;
+  const ins=rows.map(r=>({property_id:_st.cur,product_id:r.id,kind:r.kind,qty:r.qty,place:r.place,note:nt||(r.kind==='transfer'?'Reposición desde el panel':null),created_by:who}));
   const {error}=await sb.from('ops_store_stock_moves').insert(ins);
   if(error){ toast('No se guardó: '+error.message); return; }
-  toast('✅ '+rows.length+' movimiento(s) guardado(s)'); _st.view='inv'; await storeLoadProp(_st.cur);
+  toast('✅ Guardado'); _st.view=view; await storeLoadProp(_st.cur);
 }
 async function storeInstr(lang,txt){
   const c=_st.cfg[_st.cur]; const ins=Object.assign({},c.instructions||{}); ins[lang]=txt.split('\n').map(x=>x.trim()).filter(Boolean);
