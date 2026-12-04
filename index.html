@@ -5542,6 +5542,15 @@ async function renderRecReport(){
             recTablaCancel(p)+
             ''+
             ((p.duplicadas||[]).length?'<div style="margin-top:3px;font-size:11.5px;color:var(--danger)">⚠︎ '+((p.duplicadas||[]).length)+' duplicate reservation(s) in Hostfully: not paid. If one is real, check it in Hostfully.</div>':'')+
+            // Noche extra que se cobro pero no se pudo repartir sola: la renta de
+            // Hostfully puede traerla adentro y ya repartida, asi que el programa
+            // no la mete por su cuenta. Sale en rojo para revisarla A MANO antes
+            // de pagar — asi no se vuelve a perder una callada como en septiembre.
+            ((p.extra_nights_sin_linea||[]).length?'<div style="margin-top:3px;font-size:11.5px;color:var(--danger)">⚠︎ '+
+              ((p.extra_nights_sin_linea||[]).map(function(n){
+                return 'Extra night sold by Stay Here for '+esc(n.guest)+' ('+esc(n.check_in)+'), '+money(n.charged)+
+                  ': could not be placed on its own line. Check in Hostfully whether the rent above already includes that night before paying.';
+              }).join('<br>'))+'</div>':'')+
             // La noche extra que vende Stay Here ya sale ARRIBA, en su propia
             // línea de la tabla de estadías, como una venta más: con lo que pagó
             // el huésped, su impuesto, el fee de la tarjeta y la ganancia del
