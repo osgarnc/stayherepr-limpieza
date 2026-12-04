@@ -3240,12 +3240,16 @@ function contArmarAirbnb(rows,month){
 // saber cuánto fee se quedó la plataforma cuando una reserva se cancela, que en
 // Booking/Vrbo/directo lo paga Stay Here (somos el merchant del cobro).
 let contCobroFees=[];
-function contApuntaFee(source,txn,fecha,pagador,fin,bruto,fee,kind){
+function contApuntaFee(source,txn,fecha,pagador,fin,bruto,fee,kind,partner){
   if(!txn||Math.abs(fee)<0.005)return;
   contCobroFees.push({txn_id:String(txn),source:source,charge_date:fecha||null,
     payer_name:pagador||null,guest_key:fin?fin.guest_key:null,
     property_id:fin?fin.property_id:null,check_in:fin?fin.check_in:null,
-    gross:_c2(bruto),fee:_c2(Math.abs(fee)),kind:kind||null});
+    gross:_c2(bruto),fee:_c2(Math.abs(fee)),kind:kind||null,
+    // El 1% de Hostfully viaja CON el cobro, no como renglon aparte: asi el
+    // reporte de duenos lo mete dentro del fee de PayPal o de Stripe segun por
+    // donde se cobro. Su fila en PayPal se liga por Reference Txn ID.
+    partner_fee:_c2(Math.abs(Number(partner)||0))});
 }
 /* PostgREST devuelve como MÁXIMO 1000 filas por consulta, sin avisar: no da
    error, simplemente manda menos. El reporte de dueños ya pasó de ahí (1,023
@@ -3271,6 +3275,18 @@ function contArmarPaypal(rows,month){
   // Los "Partner Fee" se ligan a su cobro por Reference Txn ID, así heredan clase.
   const porTxn={};
   orden.forEach(function(r){const id=contGet(r,['Transaction ID']);if(id)porTxn[id]=r;});
+  // Y por ese mismo Reference Txn ID se suman al COBRO al que pertenecen, para
+  // guardarlos en cont_cobro_fees junto al fee de PayPal. Es el 1% de Hostfully:
+  // un fee del cobro, no un gasto aparte del dueño. Se saltan las filas que no
+  // mueven el balance (igual que abajo): hubo Partner Fee denegados.
+  const partnerPorRef={};
+  orden.forEach(function(r){
+    if(!/partner fee/i.test(contGet(r,['Type'])||''))return;
+    if(/memo/i.test(contGet(r,['Balance Impact'])||''))return;
+    if(/denied|pending|reversed/i.test(contGet(r,['Status'])||''))return;
+    const ref=contGet(r,['Reference Txn ID']); if(!ref)return;
+    partnerPorRef[ref]=_c2((partnerPorRef[ref]||0)+Math.abs(_cNum(contGet(r,['Gross']))));
+  });
   for(const r of orden){
     const tipo=contGet(r,['Type']);
     // PayPal trae filas que NO mueven el balance: autorizaciones, fees denegados
@@ -3324,7 +3340,8 @@ function contArmarPaypal(rows,month){
           const l=ok?p.lines[p.lines.length-1]:null;
           if(l&&l.kind==='prepago'&&l.property_id)
             contApuntaFee('paypal',contGet(m,['Transaction ID']),_cDate(contGet(m,['Date'])),g,
-              {guest_key:_cKey(g),property_id:l.property_id,check_in:l.__ci},gb,mf);
+              {guest_key:_cKey(g),property_id:l.property_id,check_in:l.__ci},gb,mf,null,
+              partnerPorRef[contGet(m,['Transaction ID'])]||0);
           continue;
         }
         if(gb<0){ // reembolso al huésped
@@ -3336,7 +3353,8 @@ function contArmarPaypal(rows,month){
         // Hostfully ya descuenta el fee de PayPal al calcular las partes, así
         // que el desglose cuadra contra el NETO, no contra el bruto.
         const sc=contSobrecobro(f,gb);
-        contApuntaFee('paypal',contGet(m,['Transaction ID']),_cDate(contGet(m,['Date'])),g,f,gb,mf);
+        contApuntaFee('paypal',contGet(m,['Transaction ID']),_cDate(contGet(m,['Date'])),g,f,gb,mf,null,
+          partnerPorRef[contGet(m,['Transaction ID'])]||0);
         p.lines=p.lines.concat(contSplitReserva(f,_c2(gb+mf-(sc?sc.amount:0)),''));
         if(sc)p.lines.push(sc);
       }
@@ -4559,7 +4577,7 @@ function recDatosProp(o,p,mes){
   });
   const fuera=(p.stays||[]).filter(function(s){return (s.cancelada||s.duplicado)&&!_recEnCanc(p,s);})
     .map(function(s){return [String(s.check_in||''),String(s.guest||''),
-      s.cancelada?'Cancelled':'Duplicate',Number((Number(s.net)||0).toFixed(2))];});
+      s.cancelada?'Cancelled':'Duplicate'];});
   const totales=REC_COLS.map(function(c){return c.txt?'':Number((tot[c.k]||0).toFixed(2));});
   totales[0]='TOTAL';
   const gastos=(p.expenses||[]).map(function(e){
@@ -4765,8 +4783,8 @@ async function recExcelProp(oi,pi){
     [d.owner+'  ·  '+recMesIngles(d.mes)+'  ·  Owner '+d.pct+'%  ·  StayHere '+_recN(100-Number(d.pct||0)).replace(/\.00$/,'')+'%'],[],d.enc]
     .concat(d.filas,[d.totales],[[]]);
   if(d.fuera&&d.fuera.length){
-    aoa.push(['Not paid — cancelled or duplicate reservations'],
-      ['Check In','Guest','Why','Would have been']);
+    aoa.push(['Cancelled or duplicate reservations'],
+      ['Check In','Guest','Why']);
     d.fuera.forEach(function(x){aoa.push(x);});
     aoa.push([]);
   }
@@ -4848,8 +4866,8 @@ function recTablaPdf(doc,d,y0){
       margin:{left:40}});
     y=doc.lastAutoTable.finalY+16;
   };
-  bloque('Not paid — cancelled or duplicate reservations',
-    ['Check In','Guest','Why','Would have been'],d.fuera||[]);
+  bloque('Cancelled or duplicate reservations',
+    ['Check In','Guest','Why'],d.fuera||[]);
   if((d.cancDet||[]).length){
     doc.setFontSize(10);doc.text('Cancellations',40,y);
     const usarC=d.enc.map(function(t,i){
@@ -4958,8 +4976,8 @@ function _recHojaProp(X,wb,dp,usados){
   const aoa=[[dp.prop],[dp.owner+'  ·  '+recMesIngles(dp.mes)+'  ·  Owner '+dp.pct+'%  ·  StayHere '+_recN(100-Number(dp.pct||0)).replace(/\.00$/,'')+'%'],[],dp.enc]
     .concat(dp.filas,[dp.totales],[[]]);
   if(dp.fuera&&dp.fuera.length){
-    aoa.push(['Not paid — cancelled or duplicate reservations'],
-      ['Check In','Guest','Why','Would have been']);
+    aoa.push(['Cancelled or duplicate reservations'],
+      ['Check In','Guest','Why']);
     dp.fuera.forEach(function(x){aoa.push(x);});aoa.push([]);
   }
   if(dp.gastos.length){
@@ -5393,14 +5411,12 @@ async function renderRecReport(){
           const cancRows=(p.cancellations||[]).filter(function(c){return !((Number(c.kept)||0)>0);}).map(function(c){
             const fee=Number(c.fee_cobro||0),fd=Number(c.fee_dueno||0);
             const kept=Number(c.kept||0),keptO=Number(c.kept_owner||0);
-            // Lo que se le habría pagado al dueño si la estadía hubiera ocurrido.
-            const est=(p.stays||[]).find(function(s){
-              return (s.cancelada||s.duplicado)&&String(s.check_in)===String(c.check_in)&&
-                String(s.guest||'').trim().split(/\s+/)[0].toLowerCase()===String(c.guest||'').trim().split(/\s+/)[0].toLowerCase();
-            });
+            // Antes decía "not paid" con lo que se le habría pagado si la estadía
+            // hubiera ocurrido. El dueño lo leía como un monto que se le debe, así
+            // que se quitó: la cancelación se enseña con su propiedad y sus fechas,
+            // y los únicos montos que salen son los que de verdad mueven su pago.
             return '<div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;padding:2px 0;color:var(--ink-soft)">'+
-              '<span>✕ '+esc(c.guest||'—')+' <span class="muted">'+esc(c.check_in)+'→'+esc(c.check_out)+'</span>'+
-              (est?' <span class="muted">· not paid '+money(est.net)+'</span>':'')+
+              '<span>✕ '+esc(c.guest||'—')+' <span class="muted">'+esc(p.property_name||'')+' · '+esc(c.check_in)+'→'+esc(c.check_out)+'</span>'+
               (kept?' <span class="muted">· cancellation policy '+money(kept)+'</span>':'')+
               (keptO?' <span class="muted">· cancellation policy '+money(keptO)+' · paid to you by '+esc(c.source||'the channel')+'</span>':'')+'</span>'+
               '<span class="muted" style="font-size:11px">'+esc(c.source||'')+
@@ -5430,10 +5446,10 @@ async function renderRecReport(){
               const fuera=(p.stays||[]).filter(function(s){return (s.cancelada||s.duplicado)&&!_recEnCanc(p,s);});
               if(!fuera.length)return '';
               return '<div style="margin-top:5px;font-size:11.5px;color:var(--ink-soft);border-top:1px dashed var(--line);padding-top:5px">'+
-                '<b>Not paid</b> — '+fuera.length+' reservation(s) Hostfully lists but for which no money came in:<br>'+
+                '<b>Cancelled or duplicate</b> — '+fuera.length+' reservation(s) Hostfully lists but for which no money came in:<br>'+
                 fuera.map(function(s){
                   return '<span style="white-space:nowrap">✕ '+esc(s.guest)+' '+esc(s.check_in)+
-                    (s.duplicado?' (duplicate)':' (cancelled)')+' · would have been '+money(s.net)+'</span>';
+                    (s.duplicado?' (duplicate)':' (cancelled)')+'</span>';
                 }).join(' &nbsp;·&nbsp; ')+'</div>';
             })()+
             ((p.duplicadas||[]).length?'<div style="margin-top:3px;font-size:11.5px;color:var(--danger)">⚠︎ '+((p.duplicadas||[]).length)+' duplicate reservation(s) in Hostfully: not paid. If one is real, check it in Hostfully.</div>':'')+
