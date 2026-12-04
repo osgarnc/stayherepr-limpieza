@@ -3279,14 +3279,21 @@ function contArmarPaypal(rows,month){
   // guardarlos en cont_cobro_fees junto al fee de PayPal. Es el 1% de Hostfully:
   // un fee del cobro, no un gasto aparte del dueño. Se saltan las filas que no
   // mueven el balance (igual que abajo): hubo Partner Fee denegados.
+  // Se suma CON SIGNO, no en valor absoluto: cuando la reserva se reembolsa,
+  // PayPal DEVUELVE el 1% con una fila positiva que apunta al mismo cobro, y las
+  // dos tienen que netear a cero (Sara Martinez Mora, 09 y 18 de noviembre: -3.43
+  // y +3.43). Con valor absoluto daban 6.86, el doble, y se le cobraba al dueño.
   const partnerPorRef={};
   orden.forEach(function(r){
     if(!/partner fee/i.test(contGet(r,['Type'])||''))return;
     if(/memo/i.test(contGet(r,['Balance Impact'])||''))return;
     if(/denied|pending|reversed/i.test(contGet(r,['Status'])||''))return;
     const ref=contGet(r,['Reference Txn ID']); if(!ref)return;
-    partnerPorRef[ref]=_c2((partnerPorRef[ref]||0)+Math.abs(_cNum(contGet(r,['Gross']))));
+    partnerPorRef[ref]=_c2((partnerPorRef[ref]||0)+_cNum(contGet(r,['Gross'])));
   });
+  // El cobro del 1% viene negativo; lo que queda a cargo del cobro es ese neto
+  // en positivo, y nunca menos de cero.
+  const partnerDe=function(txn){return Math.max(0,_c2(-(partnerPorRef[txn]||0)));};
   for(const r of orden){
     const tipo=contGet(r,['Type']);
     // PayPal trae filas que NO mueven el balance: autorizaciones, fees denegados
@@ -3341,7 +3348,7 @@ function contArmarPaypal(rows,month){
           if(l&&l.kind==='prepago'&&l.property_id)
             contApuntaFee('paypal',contGet(m,['Transaction ID']),_cDate(contGet(m,['Date'])),g,
               {guest_key:_cKey(g),property_id:l.property_id,check_in:l.__ci},gb,mf,null,
-              partnerPorRef[contGet(m,['Transaction ID'])]||0);
+              partnerDe(contGet(m,['Transaction ID'])));
           continue;
         }
         if(gb<0){ // reembolso al huésped
@@ -3354,7 +3361,7 @@ function contArmarPaypal(rows,month){
         // que el desglose cuadra contra el NETO, no contra el bruto.
         const sc=contSobrecobro(f,gb);
         contApuntaFee('paypal',contGet(m,['Transaction ID']),_cDate(contGet(m,['Date'])),g,f,gb,mf,null,
-          partnerPorRef[contGet(m,['Transaction ID'])]||0);
+          partnerDe(contGet(m,['Transaction ID'])));
         p.lines=p.lines.concat(contSplitReserva(f,_c2(gb+mf-(sc?sc.amount:0)),''));
         if(sc)p.lines.push(sc);
       }
