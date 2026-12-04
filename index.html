@@ -4556,14 +4556,6 @@ function recMesIngles(m){
 }
 // El reporte que recibe el dueño va en INGLÉS: los dueños son de habla inglesa.
 // La app por dentro sigue en español.
-// Una cancelación ya sale en su propio bloque con lo que pagó y lo que se le
-// devolvió; no hace falta repetirla arriba.
-function _recEnCanc(p,s){
-  const pil=function(x){return String(x||'').trim().split(/\s+/)[0].toLowerCase();};
-  return (p.cancellations||[]).some(function(c){
-    return pil(c.guest)===pil(s.guest)&&String(c.check_in)===String(s.check_in);
-  });
-}
 function recDatosProp(o,p,mes){
   const vivas=(p.stays||[]).filter(function(s){return !s.cancelada&&!s.duplicado;});
   const tot={};REC_COLS.forEach(function(c){tot[c.k]=c.txt?'':0;});
@@ -4575,9 +4567,6 @@ function recDatosProp(o,p,mes){
       return c.txt?String(s[c.k]||''):Number((Number(s[c.k])||0).toFixed(2));
     });
   });
-  const fuera=(p.stays||[]).filter(function(s){return (s.cancelada||s.duplicado)&&!_recEnCanc(p,s);})
-    .map(function(s){return [String(s.check_in||''),String(s.guest||''),
-      s.cancelada?'Cancelled':'Duplicate'];});
   const totales=REC_COLS.map(function(c){return c.txt?'':Number((tot[c.k]||0).toFixed(2));});
   totales[0]='TOTAL';
   const gastos=(p.expenses||[]).map(function(e){
@@ -4600,13 +4589,13 @@ function recDatosProp(o,p,mes){
     return c.txt?'':Number(cancDet.reduce(function(t,f){return t+Number(f[REC_COLS.indexOf(c)]||0);},0).toFixed(2));
   });
   if(cancDet.length)cancDetTot[0]='TOTAL';
-  const canc=(p.cancellations||[]).filter(function(c){return !((Number(c.kept)||0)>0);}).map(function(c){
+  // Solo las cancelaciones que le CUESTAN algo al dueño: el fee del cobro que la
+  // plataforma no devolvió. Lo que pagó y se le devolvió al huésped no mueve su
+  // pago y lo confundía, así que no va. Las que dejaron dinero retenido salen
+  // arriba en cancDet, con el mismo detalle que una estadía.
+  const canc=(p.cancellations||[]).filter(function(c){
+    return !((Number(c.kept)||0)>0)&&Number(c.fee_dueno||0)>0;}).map(function(c){
     return [String(c.check_in||''),String(c.guest||''),String(c.source||''),
-      Number((Number(c.paid)||0).toFixed(2)),Number((Number(c.refunded)||0).toFixed(2)),
-      // Lo retenido por la política de cancelación. En Airbnb de co-anfitrión
-      // el canal se lo paga al dueño directo (kept_owner); en lo demás se queda
-      // en Stay Here (kept). En su estado el dueño ve el monto retenido igual.
-      Number(((Number(c.kept)||0)+(Number(c.kept_owner)||0)).toFixed(2)),
       Number((Number(c.fee_dueno)||0).toFixed(2))];
   });
   const resumen=[
@@ -4617,7 +4606,7 @@ function recDatosProp(o,p,mes){
   resumen.push(['Owners Deposit',Number((Number(p.payout)||0).toFixed(2))]);
   return {owner:o.name,prop:p.property_name,mes:mes,pct:p.commission_pct,
     enc:REC_COLS.map(function(c){return c.t;}),filas:filas,totales:totales,
-    fuera:fuera,gastos:gastos,gastosTot:gastosTot,canc:canc,
+    gastos:gastos,gastosTot:gastosTot,canc:canc,
     cancDet:cancDet,cancDetTot:cancDetTot,resumen:resumen};
 }
 // El logo se carga una sola vez y se guarda como data URI, que es lo que pide
@@ -4782,12 +4771,6 @@ async function recExcelProp(oi,pi){
   const aoa=[[REC_MARCA.nombre],['Owner Statement'],[d.prop],
     [d.owner+'  ·  '+recMesIngles(d.mes)+'  ·  Owner '+d.pct+'%  ·  StayHere '+_recN(100-Number(d.pct||0)).replace(/\.00$/,'')+'%'],[],d.enc]
     .concat(d.filas,[d.totales],[[]]);
-  if(d.fuera&&d.fuera.length){
-    aoa.push(['Cancelled or duplicate reservations'],
-      ['Check In','Guest','Why']);
-    d.fuera.forEach(function(x){aoa.push(x);});
-    aoa.push([]);
-  }
   if(d.gastos.length){
     aoa.push(['Additional Expenses/Income'],['Date','Description','Billable?','Amount']);
     d.gastos.forEach(function(g){aoa.push(g);});
@@ -4801,7 +4784,8 @@ async function recExcelProp(oi,pi){
     aoa.push(d.cancDetTot);aoa.push([]);
   }
   if(d.canc.length){
-    aoa.push(['Cancellations · fully refunded'],['Check In','Guest','Channel','Guest Paid','Refunded to Guest','Cancellation Policy','Processing Fee']);
+    aoa.push(['Cancellations · processing fee charged to you'],
+      ['Check In','Guest','Channel','Processing Fee']);
     d.canc.forEach(function(c){aoa.push(c);});aoa.push([]);
   }
   let filaPago=-1;
@@ -4866,8 +4850,6 @@ function recTablaPdf(doc,d,y0){
       margin:{left:40}});
     y=doc.lastAutoTable.finalY+16;
   };
-  bloque('Cancelled or duplicate reservations',
-    ['Check In','Guest','Why'],d.fuera||[]);
   if((d.cancDet||[]).length){
     doc.setFontSize(10);doc.text('Cancellations',40,y);
     const usarC=d.enc.map(function(t,i){
@@ -4892,7 +4874,8 @@ function recTablaPdf(doc,d,y0){
     y=doc.lastAutoTable.finalY+16;
   }
   bloque('Additional Expenses/Income',['Date','Description','Billable?','Amount'],d.gastos,d.gastosTot||[]);
-  bloque('Cancellations',['Check In','Guest','Channel','Guest Paid','Refunded to Guest','Cancellation Policy','Processing Fee'],d.canc);
+  bloque('Cancellations · processing fee charged to you',
+    ['Check In','Guest','Channel','Processing Fee'],d.canc);
   doc.autoTable({startY:y,body:d.resumen.map(function(r){return [r[0],_recCont(r[1])];}),
     styles:{fontSize:9,cellPadding:4},margin:{left:40},tableWidth:300,
     columnStyles:{1:{halign:'right',fontStyle:'bold'}},
@@ -4975,11 +4958,6 @@ function _recHojaProp(X,wb,dp,usados){
   usados[nom]=(usados[nom]||0)+1; if(usados[nom]>1)nom=nom.slice(0,25)+' '+usados[nom];
   const aoa=[[dp.prop],[dp.owner+'  ·  '+recMesIngles(dp.mes)+'  ·  Owner '+dp.pct+'%  ·  StayHere '+_recN(100-Number(dp.pct||0)).replace(/\.00$/,'')+'%'],[],dp.enc]
     .concat(dp.filas,[dp.totales],[[]]);
-  if(dp.fuera&&dp.fuera.length){
-    aoa.push(['Cancelled or duplicate reservations'],
-      ['Check In','Guest','Why']);
-    dp.fuera.forEach(function(x){aoa.push(x);});aoa.push([]);
-  }
   if(dp.gastos.length){
     aoa.push(['Additional Expenses/Income'],['Date','Description','Billable?','Amount']);
     dp.gastos.forEach(function(g){aoa.push(g);});
@@ -4992,7 +4970,8 @@ function _recHojaProp(X,wb,dp,usados){
     aoa.push(dp.cancDetTot);aoa.push([]);
   }
   if(dp.canc.length){
-    aoa.push(['Cancellations · fully refunded'],['Check In','Guest','Channel','Guest Paid','Refunded to Guest','Cancellation Policy','Processing Fee']);
+    aoa.push(['Cancellations · processing fee charged to you'],
+      ['Check In','Guest','Channel','Processing Fee']);
     dp.canc.forEach(function(c){aoa.push(c);});aoa.push([]);
   }
   dp.resumen.forEach(function(r){aoa.push([r[0],'','','','','','','','','','','','','','','',r[1]]);});
@@ -5408,20 +5387,20 @@ async function renderRecReport(){
               (_gn?'<div style="display:flex;justify-content:space-between;gap:8px;font-size:11.5px;padding:1px 0" class="muted">'+
                 '<span>Covered by Stay Here PR LLC (for reference)</span><span>'+money(Math.abs(_gn))+'</span></div>':'')
             : '';
-          const cancRows=(p.cancellations||[]).filter(function(c){return !((Number(c.kept)||0)>0);}).map(function(c){
+          // En el estado del dueño SOLO salen las cancelaciones que le cobran algo:
+          // el fee del cobro que la plataforma no devolvió. Las que no le cuestan
+          // nada no se enseñan — antes salían con "not paid" y el monto que se le
+          // habría pagado, o con "no processing fee of ours", y las leía como plata
+          // que se le debe o se le quita. Las que dejaron dinero retenido van en su
+          // propia tabla, con el mismo detalle que una estadía.
+          const cancRows=(p.cancellations||[]).filter(function(c){
+            return !((Number(c.kept)||0)>0)&&Number(c.fee_dueno||0)>0;}).map(function(c){
             const fee=Number(c.fee_cobro||0),fd=Number(c.fee_dueno||0);
-            const kept=Number(c.kept||0),keptO=Number(c.kept_owner||0);
-            // Antes decía "not paid" con lo que se le habría pagado si la estadía
-            // hubiera ocurrido. El dueño lo leía como un monto que se le debe, así
-            // que se quitó: la cancelación se enseña con su propiedad y sus fechas,
-            // y los únicos montos que salen son los que de verdad mueven su pago.
             return '<div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;padding:2px 0;color:var(--ink-soft)">'+
-              '<span>✕ '+esc(c.guest||'—')+' <span class="muted">'+esc(p.property_name||'')+' · '+esc(c.check_in)+'→'+esc(c.check_out)+'</span>'+
-              (kept?' <span class="muted">· cancellation policy '+money(kept)+'</span>':'')+
-              (keptO?' <span class="muted">· cancellation policy '+money(keptO)+' · paid to you by '+esc(c.source||'the channel')+'</span>':'')+'</span>'+
+              '<span>✕ '+esc(c.guest||'—')+' <span class="muted">'+esc(p.property_name||'')+' · '+esc(c.check_in)+'→'+esc(c.check_out)+'</span></span>'+
               '<span class="muted" style="font-size:11px">'+esc(c.source||'')+
-              (fee?' · processing fee '+money(fee)+' → owner <b style="color:var(--danger)">'+money(fd)+'</b>'
-                  :' · no processing fee of ours')+'</span></div>';}).join('');
+              ' · processing fee '+money(fee)+' → owner <b style="color:var(--danger)">'+money(fd)+'</b>'+
+              '</span></div>';}).join('');
           return '<div style="border-top:1px solid var(--line);padding:8px 0">'+
             '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">'+
               '<b style="font-size:13.5px">'+esc(p.property_name)+'</b>'+
@@ -5442,16 +5421,7 @@ async function renderRecReport(){
               '</span></div>'+
             (staysRows||'<div class="muted" style="font-size:12px;padding:3px 0">Sin estadías este mes</div>')+
             recTablaCancel(p)+
-            (function(){
-              const fuera=(p.stays||[]).filter(function(s){return (s.cancelada||s.duplicado)&&!_recEnCanc(p,s);});
-              if(!fuera.length)return '';
-              return '<div style="margin-top:5px;font-size:11.5px;color:var(--ink-soft);border-top:1px dashed var(--line);padding-top:5px">'+
-                '<b>Cancelled or duplicate</b> — '+fuera.length+' reservation(s) Hostfully lists but for which no money came in:<br>'+
-                fuera.map(function(s){
-                  return '<span style="white-space:nowrap">✕ '+esc(s.guest)+' '+esc(s.check_in)+
-                    (s.duplicado?' (duplicate)':' (cancelled)')+'</span>';
-                }).join(' &nbsp;·&nbsp; ')+'</div>';
-            })()+
+            ''+
             ((p.duplicadas||[]).length?'<div style="margin-top:3px;font-size:11.5px;color:var(--danger)">⚠︎ '+((p.duplicadas||[]).length)+' duplicate reservation(s) in Hostfully: not paid. If one is real, check it in Hostfully.</div>':'')+
             // Noches extra que vendió el bot. Van APARTE y NO cambian el pago:
             // el reparto sale del número de Hostfully, igual que siempre. Aquí
