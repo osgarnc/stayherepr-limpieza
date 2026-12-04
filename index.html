@@ -3111,6 +3111,13 @@ async function contAnalizar(){
   }
   let payouts=[];
   contCobroFees=[];
+  // PayPal va aparte: los archivos de los tres meses se juntan en UN SOLO flujo
+  // antes de armar los payouts. Un retiro barre el saldo que hay en ese momento,
+  // y si cae el día 1 se lleva cobros del mes anterior que están en el OTRO
+  // archivo. Parseando archivo por archivo esos cobros se botaban: el retiro del
+  // 01/11/2026 quedó con cero renglones y 8,366.77 sin explicar, cuando lo que
+  // barrió fue la cola de octubre (42 filas, 8,220.79).
+  const ppRows=[];
   for(const u of archivos){
     let text;
     try{
@@ -3120,8 +3127,20 @@ async function contAnalizar(){
     }catch(e){console.error('descarga',e);continue;}
     const rows=contParseCSV(text);
     if(u.kind==='airbnb')payouts=payouts.concat(contArmarAirbnb(rows,month));
-    else if(u.kind==='paypal')payouts=payouts.concat(contArmarPaypal(rows,month));
+    else if(u.kind==='paypal')ppRows.push.apply(ppRows,rows);
     else if(u.kind==='stripe')payouts=payouts.concat(contArmarStripe(rows,month,u.account_label||'stripe'));
+  }
+  if(ppRows.length){
+    // El mismo movimiento viene en dos archivos cuando los meses se solapan: uno
+    // solo, por Transaction ID. Sin id (alguna fila de ajuste) se compara la fila
+    // completa, que es lo único que la identifica.
+    const vistoTxn={},unicas=[];
+    ppRows.forEach(function(r){
+      const k=contGet(r,['Transaction ID'])||JSON.stringify(r);
+      if(vistoTxn[k])return;
+      vistoTxn[k]=1;unicas.push(r);
+    });
+    payouts=payouts.concat(contArmarPaypal(unicas,month));
   }
   contRepartir(payouts);
   contPropagarFees(payouts);
