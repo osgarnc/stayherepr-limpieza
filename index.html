@@ -4738,6 +4738,12 @@ function recMesIngles(m){
 // descripción, así dos gastos del mismo día siempre salen en el mismo orden.
 // Una sola función para los cuatro sitios (pantalla, PDF y los dos Excel), para
 // que el dueño vea la misma lista en todos.
+// Los dueños de estas propiedades cobran de Airbnb DIRECTO: en esas estadías el
+// reporte deja Due Stay Here y Owner Payout en cero porque por aquí no pasa ese
+// dinero, y sin explicación el dueño lo lee como que no se le pagó. La nota va al
+// final del estado, debajo del total.
+const REC_NOTA_AIRBNB='Airbnb pays you directly: the Airbnb stays above are shown for your records only and are not part of this payout.';
+function recAirbnbDirecto(p){return p&&p.airbnb_sh===false;}
 function recGastosOrden(lista){
   return (lista||[]).slice().sort(function(a,b){
     const na=Number(a.amount||0)<0, nb=Number(b.amount||0)<0;
@@ -4792,6 +4798,7 @@ function recDatosProp(o,p,mes){
   return {owner:o.name,prop:p.property_name,mes:mes,pct:p.commission_pct,
     enc:REC_COLS.map(function(c){return c.t;}),filas:filas,totales:totales,
     gastos:gastos,gastosTot:gastosTot,
+    airbnbDirecto:recAirbnbDirecto(p),
     encCanc:REC_COLS_CANC.map(function(c){return c.t;}),
     cancDet:cancDet,cancDetTot:cancDetTot,resumen:resumen};
 }
@@ -4974,6 +4981,7 @@ async function recExcelProp(oi,pi){
     if(String(r[0]).indexOf('Owners Deposit')===0)filaPago=aoa.length;
     aoa.push([r[0],'','','','','','','','','','','','','','','',r[1]]);
   });
+  if(d.airbnbDirecto)aoa.push([],[REC_NOTA_AIRBNB]);
   aoa.push([],[REC_MARCA.pie]);
   const ws=X.utils.aoa_to_sheet(aoa);
   if(filaPago>=0){const cel=ws[X.utils.encode_cell({r:filaPago,c:16})];if(cel)cel.z=REC_FMT_PAGO;}
@@ -5069,6 +5077,18 @@ function recTablaPdf(doc,d,y0){
       h.cell.styles.fillColor=neg?[251,233,226]:[223,245,233];
       if(neg)h.cell.styles.textColor=[176,42,21];
     }}});
+  // La nota del dueño que cobra de Airbnb directo, al final, debajo del total.
+  if(d.airbnbDirecto){
+    const lineas=doc.splitTextToSize(REC_NOTA_AIRBNB,460);
+    const H=doc.internal.pageSize.getHeight();
+    let yN=doc.lastAutoTable.finalY+14;
+    // Si no cabe sobre el pie de página, la nota pasa a la siguiente hoja: antes
+    // se dibujaba encima del pie o fuera del papel.
+    if(yN+lineas.length*10>H-34){doc.addPage();yN=48;}
+    doc.setFont('helvetica','normal');doc.setFontSize(8);doc.setTextColor(90,100,110);
+    doc.text(lineas,40,yN);
+    doc.setTextColor(0,0,0);
+  }
 }
 async function recPdfProp(oi,pi){
   const d=recBuscarProp(oi,pi);if(!d)return;
@@ -5153,6 +5173,7 @@ function _recHojaProp(X,wb,dp,usados){
     aoa.push(dp.cancDetTot);aoa.push([]);
   }
   dp.resumen.forEach(function(r){aoa.push([r[0],'','','','','','','','','','','','','','','',r[1]]);});
+  if(dp.airbnbDirecto)aoa.push([],[REC_NOTA_AIRBNB]);
   const ws=X.utils.aoa_to_sheet(aoa);
   ws['!cols']=dp.enc.map(function(t,i){return {wch:i<2?22:(i<4?11:Math.max(9,t.length+1))};});
   X.utils.book_append_sheet(wb,ws,nom);
@@ -5571,22 +5592,6 @@ async function renderRecReport(){
           // habría pagado, o con "no processing fee of ours", y las leía como plata
           // que se le debe o se le quita. Las que dejaron dinero retenido van en su
           // propia tabla, con el mismo detalle que una estadía.
-          // Nota de la cancelación que se paga como estadía: sin montos, solo el
-          // porqué. Sus números ya están en la tabla de arriba.
-          const cancNota=(p.cancellations||[]).filter(function(c){return c.solo_nota;})
-            .map(function(c){
-              return '<div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;padding:2px 0;color:var(--ink-soft)">'+
-                '<span>✕ '+esc(c.guest||'—')+' <span class="muted">'+esc(c.check_in)+'→'+esc(c.check_out)+'</span></span>'+
-                '<span class="muted" style="font-size:11px">'+esc(c.source||'')+' · '+esc(c.nota||'Cancellation policy in place')+'</span></div>';
-            }).join('');
-          const cancRows=cancNota+(p.cancellations||[]).filter(function(c){
-            return !c.solo_nota&&!((Number(c.kept)||0)>0)&&Number(c.fee_dueno||0)>0;}).map(function(c){
-            const fee=Number(c.fee_cobro||0),fd=Number(c.fee_dueno||0);
-            return '<div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;padding:2px 0;color:var(--ink-soft)">'+
-              '<span>✕ '+esc(c.guest||'—')+' <span class="muted">'+esc(p.property_name||'')+' · '+esc(c.check_in)+'→'+esc(c.check_out)+'</span></span>'+
-              '<span class="muted" style="font-size:11px">'+esc(c.source||'')+
-              ' · processing fee '+money(fee)+' → owner <b style="color:var(--danger)">'+money(fd)+'</b>'+
-              '</span></div>';}).join('');
           return '<div style="border-top:1px solid var(--line);padding:8px 0">'+
             '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">'+
               '<b style="font-size:13.5px">'+esc(p.property_name)+'</b>'+
@@ -5665,8 +5670,8 @@ async function renderRecReport(){
             (expRows?'<div style="margin-top:8px"><b style="font-size:12.5px">Additional Expenses/Income</b>'+
               '<div style="margin-top:3px">'+expRows+expTot+'</div></div>':'')+
             (Number(p.cancel_fee_owner)>0?'<div style="display:flex;justify-content:space-between;margin-top:3px;font-size:12px;color:var(--danger)"><span class="muted">Cancellation processing fees, owner share (StayHere absorbs '+esc(100-Number(p.commission_pct||0))+'%)</span><span>−'+money(p.cancel_fee_owner)+'</span></div>':'')+
-            (cancRows?'<div style="margin-top:5px"><div class="muted" style="font-size:11px;font-weight:700;margin-bottom:1px">Cancellations</div>'+cancRows+'</div>':'')+
             '<div style="display:flex;justify-content:space-between;margin-top:5px;font-size:12.5px"><span style="font-weight:700">Owners Deposit</span><b>'+moneyPago(p.payout)+'</b></div>'+
+            (recAirbnbDirecto(p)?'<div class="muted" style="margin-top:4px;font-size:11.5px;font-style:italic">'+esc(REC_NOTA_AIRBNB)+'</div>':'')+
           '</div>';
         }).join('')+
       '</div>';
