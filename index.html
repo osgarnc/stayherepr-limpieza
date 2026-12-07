@@ -4732,6 +4732,21 @@ function recMesIngles(m){
   const t=String(m||'').split('-');
   return (REC_MESES[Number(t[1])-1]||'')+' '+(t[0]||'');
 }
+// Los gastos del estado salen ORDENADOS y agrupados: primero los negativos —lo
+// que se le SUMA al dueño, porque le devolvimos algo o le vendimos algo suyo— y
+// después los que se le restan. Dentro de cada grupo, por fecha y luego por
+// descripción, así dos gastos del mismo día siempre salen en el mismo orden.
+// Una sola función para los cuatro sitios (pantalla, PDF y los dos Excel), para
+// que el dueño vea la misma lista en todos.
+function recGastosOrden(lista){
+  return (lista||[]).slice().sort(function(a,b){
+    const na=Number(a.amount||0)<0, nb=Number(b.amount||0)<0;
+    if(na!==nb)return na?-1:1;
+    const fa=String(a.date||''), fb=String(b.date||'');
+    if(fa!==fb)return fa<fb?-1:1;
+    return String(a.description||'').localeCompare(String(b.description||''));
+  });
+}
 // El reporte que recibe el dueño va en INGLÉS: los dueños son de habla inglesa.
 // La app por dentro sigue en español.
 function recDatosProp(o,p,mes){
@@ -4747,7 +4762,7 @@ function recDatosProp(o,p,mes){
   });
   const totales=REC_COLS.map(function(c){return c.txt?'':Number((tot[c.k]||0).toFixed(2));});
   totales[0]='TOTAL';
-  const gastos=(p.expenses||[]).map(function(e){
+  const gastos=recGastosOrden(p.expenses).map(function(e){
     const ing=Number(e.amount||0)<0;
     return [e.date,(ing?'Income: ':'')+String(e.description||''),
       e.billable?'Billable to owner':'Covered by Stay Here PR LLC',
@@ -5533,7 +5548,7 @@ async function renderRecReport(){
           '</span></div>'+
         o.properties.map(function(p,pi){
           const staysRows=recTablaEstadias(p);
-          const expRows=(p.expenses||[]).map(function(e){const ing=Number(e.amount||0)<0;const col=!e.billable?'var(--ink-soft)':(ing?'var(--sea)':'var(--danger)');
+          const expRows=recGastosOrden(p.expenses).map(function(e){const ing=Number(e.amount||0)<0;const col=!e.billable?'var(--ink-soft)':(ing?'var(--sea)':'var(--danger)');
             return '<div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;padding:2px 0;color:'+col+'"><span>'+(ing?'↑ ':'')+esc(e.description)+' <span class="muted">'+esc(e.date)+(e.billable?'':' · Covered by Stay Here PR LLC')+'</span></span><span>'+(e.billable?(ing?'+':'−'):'')+money(Math.abs(Number(e.amount||0)))+'</span></div>';}).join('');
           // Subtotal de gastos: lo que se le cobra al dueño (lo que mueve su pago)
           // y, aparte, lo que no se le cobra, que va solo de información.
