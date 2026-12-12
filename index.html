@@ -4738,6 +4738,30 @@ function recMesIngles(m){
 // descripción, así dos gastos del mismo día siempre salen en el mismo orden.
 // Una sola función para los cuatro sitios (pantalla, PDF y los dos Excel), para
 // que el dueño vea la misma lista en todos.
+// Impuesto de turismo que RECIBE Stay Here. En Monaco, Andrew 306, Justin 401,
+// Casa Amarilla, Atabey y Solara (bandera tourism_tax_sh en ops_property_owner)
+// Airbnb NO retiene el impuesto de sus reservas: entra con el payout y lo remite
+// Ingrid. Es aparte de airbnb_sh, que dice quién cobra la renta — en Casa
+// Amarilla el dueño cobra de Airbnb directo pero el impuesto llega acá.
+//
+// Se calcula como tourism_tax MENOS tax_remitted porque lo de Booking, Vrbo y
+// los cobros nuestros YA está en "Tax to Be Remitted": sumar el Tourism Tax
+// completo contaría esa parte dos veces. Solo estadías: una cancelación no
+// genera impuesto de habitación, y el reporte ya le pone tax_remitted en cero.
+function recTurismoSH(p){
+  if(!p||!p.tourism_tax_sh)return 0;
+  let t=0;
+  (p.stays||[]).forEach(function(s){
+    if(s.cancelada||s.duplicado)return;
+    t=_recN2(t+(Number(s.tourism_tax)||0)-(Number(s.tax_remitted)||0));
+  });
+  return t;
+}
+function recTurismoSHTodos(owners){
+  let t=0;
+  (owners||[]).forEach(function(o){(o.properties||[]).forEach(function(p){t=_recN2(t+recTurismoSH(p));});});
+  return t;
+}
 // Los dueños de estas propiedades cobran de Airbnb DIRECTO: en esas estadías el
 // reporte deja Due Stay Here y Owner Payout en cero porque por aquí no pasa ese
 // dinero, y sin explicación el dueño lo lee como que no se le pagó. La nota va al
@@ -5253,6 +5277,19 @@ async function recExcelTodos(){
   // estadías de Airbnb de co-anfitrión, que Airbnb le paga al dueño directo.
   // Las demás columnas suman todas las estadías, como la tabla de detalle.
   const iRent=NUM.findIndex(function(c){return c.k==='rent';});
+  // Las dos partidas nuevas del impuesto van pegadas a su columna: la de Stay
+  // Here detrás del Tourism Tax y el total a remitir detrás del Tax to Be
+  // Remitted. Se insertan de atrás hacia adelante para que no se muevan los
+  // índices. Ver recTurismoSH para por qué es tourism_tax − tax_remitted.
+  const iTur=NUM.findIndex(function(c){return c.k==='tourism_tax';});
+  const iRem=NUM.findIndex(function(c){return c.k==='tax_remitted';});
+  const meteTax=function(arr,ttSH,esEnc){
+    const a=arr.slice();
+    if(iRem>=0)a.splice(iRem+1,0,esEnc?'Tax to Be Remitted Total':_recN2((Number(a[iRem])||0)+ttSH));
+    if(iTur>=0)a.splice(iTur+1,0,esEnc?'Tourism Tax StayHere':_recN2(ttSH));
+    return a;
+  };
+  const encNumTax=meteTax(encNum,0,true);
   const NOTA='Rent follows the owner statement: it leaves out co-host Airbnb stays, which Airbnb pays the owner directly. '+
     'Every other column totals all stays.';
   const _fmt=function(ws,r0,nFilas,c0,c1){
@@ -5263,18 +5300,18 @@ async function recExcelTodos(){
   };
 
   // ---- hoja 1: por dueño, con todas las partidas ----
-  const encDue=['Owner','Properties','Stays'].concat(encNum,ext);
+  const encDue=['Owner','Properties','Stays'].concat(encNumTax,ext);
   const cuerpoDue=d.owners.map(function(o){
     const P=o.properties||[];
     let est=[];P.forEach(function(p){est=est.concat(vivas(p));});
     const n=sumar(est);
     if(iRent>=0)n[iRent]=_recN2(P.reduce(function(a,p){return a+(Number(p.stays_rent)||0);},0));
-    return [o.name,P.length,est.length].concat(n,[
+    return [o.name,P.length,est.length].concat(meteTax(n,recTurismoSHTodos([o]),false),[
       _recN2(-P.reduce(function(a,p){return a+(Number(p.billable_expense)||0);},0)),
       _recN2(-P.reduce(function(a,p){return a+(Number(p.cancel_fee_owner)||0);},0)),
       _recN2(Number(o.total_payout)||0)]);
   });
-  const totDue=['TOTAL',0,0].concat(encNum.map(function(){return 0;}),[0,0,0]);
+  const totDue=['TOTAL',0,0].concat(encNumTax.map(function(){return 0;}),[0,0,0]);
   cuerpoDue.forEach(function(r){for(let i=1;i<r.length;i++)totDue[i]=_recN2(totDue[i]+r[i]);});
   const aoaDue=[[REC_MARCA.nombre],['Consolidated Owner Statement'],
     [d.owners.length+' owners  ·  '+nProps+' properties'],[recMesIngles(mes)],[],encDue]
@@ -5287,16 +5324,16 @@ async function recExcelTodos(){
   X.utils.book_append_sheet(wb,wsD,'By owner');
 
   // ---- hoja 2: por propiedad, con todas las partidas ----
-  const encProp=['Owner','Property','Stays'].concat(encNum,ext);
+  const encProp=['Owner','Property','Stays'].concat(encNumTax,ext);
   const cuerpoProp=[];
   d.owners.forEach(function(o){(o.properties||[]).forEach(function(p){
     const n=sumar(vivas(p));
     if(iRent>=0)n[iRent]=_recN2(p.stays_rent);
-    cuerpoProp.push([o.name,p.property_name,vivas(p).length].concat(n,[
+    cuerpoProp.push([o.name,p.property_name,vivas(p).length].concat(meteTax(n,recTurismoSH(p),false),[
       _recN2(-(Number(p.billable_expense)||0)),
       _recN2(-(Number(p.cancel_fee_owner)||0)),_recN2(p.payout)]));
   });});
-  const totProp=['TOTAL','',0].concat(encNum.map(function(){return 0;}),[0,0,0]);
+  const totProp=['TOTAL','',0].concat(encNumTax.map(function(){return 0;}),[0,0,0]);
   cuerpoProp.forEach(function(r){for(let i=2;i<r.length;i++)totProp[i]=_recN2(totProp[i]+r[i]);});
   const aoaProp=[[REC_MARCA.nombre],['Consolidated Owner Statement · by property'],[recMesIngles(mes)],[],encProp]
     .concat(cuerpoProp,[totProp],[[],[NOTA],[REC_MARCA.pie]]);
@@ -5429,13 +5466,26 @@ async function recPdfTodos(){
     let r=0;d.owners.forEach(function(o){(o.properties||[]).forEach(function(p){r=_recN2(r+(Number(p.stays_rent)||0));});});
     cuerpoTot[_iR]=[NUM[_iR].t,r,cuerpoTot[_iR][2],_recN2(r+cuerpoTot[_iR][2])];
   }
+  // Las dos partidas del impuesto: la que recibe Stay Here, debajo del Tourism
+  // Tax, y el total a remitir, debajo del Tax to Be Remitted.
+  const _ttSH=recTurismoSHTodos(d.owners);
+  const _iRem=cuerpoTot.findIndex(function(r){return r[0]==='Tax to Be Remitted';});
+  if(_iRem>=0)cuerpoTot.splice(_iRem+1,0,['Tax to Be Remitted Total',
+    _recN2(Number(cuerpoTot[_iRem][1])+_ttSH),cuerpoTot[_iRem][2],
+    _recN2(Number(cuerpoTot[_iRem][3])+_ttSH)]);
+  const _iTur=cuerpoTot.findIndex(function(r){return r[0]==='Tourism Tax';});
+  if(_iTur>=0)cuerpoTot.splice(_iTur+1,0,['Tourism Tax StayHere',_ttSH,0,_ttSH]);
   const entero={Nights:1};
   doc.autoTable({startY:y3,head:[['','Stays ('+_est.length+')','Cancellations ('+_canc.length+')','Total']],
     body:cuerpoTot.map(function(r){return [r[0]].concat(r.slice(1).map(function(v){
       return entero[r[0]]?String(Math.round(Number(v))):_recCont(v);}));}),
     styles:{fontSize:9,cellPadding:4},headStyles:{fillColor:[14,124,123]},
     columnStyles:{0:{cellWidth:200,fontStyle:'bold'},1:{cellWidth:120},2:{cellWidth:140},3:{cellWidth:120}},
-    didParseCell:function(h){if(h.column.index>=1)h.cell.styles.halign='right';}});
+    didParseCell:function(h){
+      if(h.column.index>=1)h.cell.styles.halign='right';
+      const et=String((h.row.raw||[])[0]||'');
+      if(et==='Tourism Tax StayHere'||et==='Tax to Be Remitted Total')h.cell.styles.fillColor=[240,248,247];
+    }});
   let y3b=doc.lastAutoTable.finalY+12;
   doc.setFontSize(8);doc.setTextColor(110,110,110);
   doc.text('Rent follows the owner statements: it leaves out co-host Airbnb stays, which Airbnb pays the owner directly.',40,y3b);
