@@ -4764,6 +4764,17 @@ function recTurismoSHCorrimiento(owners){
   });});
   return {entra:ent,sale:sal};
 }
+// Cancelaciones que retuvieron dinero y a las que les falta el impuesto del
+// reporte del canal. El total va CORTO hasta que se metan, así que esto se
+// avisa: Airbnb pasa el impuesto en unas cancelaciones y en otras no, y no se
+// puede adivinar con una regla.
+function recTurismoSHPend(owners){
+  let n=0;
+  (owners||[]).forEach(function(o){(o.properties||[]).forEach(function(p){
+    n+=Number(p.tourism_tax_sh_pendiente)||0;
+  });});
+  return n;
+}
 // Los dueños de estas propiedades cobran de Airbnb DIRECTO: en esas estadías el
 // reporte deja Due Stay Here y Owner Payout en cero porque por aquí no pasa ese
 // dinero, y sin explicación el dueño lo lee como que no se le pagó. La nota va al
@@ -5497,6 +5508,12 @@ async function recPdfTodos(){
   doc.text('Tourism Tax StayHere is on a cash basis, to match the Airbnb payout report: Airbnb releases payment 24h after check-in, so '+
     'a check-in on the last day of the month is collected on the 1st of the next. This month it brings in '+_recCont(_co.entra)+
     ' from last month\u2019s last day and carries out '+_recCont(_co.sale)+' to next month.',40,y3b+11,{maxWidth:700});
+  const _pend=recTurismoSHPend(d.owners);
+  if(_pend>0){
+    doc.setTextColor(190,30,30);
+    doc.text('WARNING: '+_pend+' cancellation'+(_pend>1?'s':'')+' kept money but the channel\u2019s tax amount is missing, so this total is short. '+
+      'Airbnb passes the tax on some cancellations and not others \u2014 take the figure from the Airbnb payout report.',40,y3b+33,{maxWidth:700});
+  }
   doc.setTextColor(20,20,20);doc.setFontSize(10);
 
   // ---- el detalle de cada propiedad ----
