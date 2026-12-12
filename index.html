@@ -4739,28 +4739,30 @@ function recMesIngles(m){
 // Una sola función para los cuatro sitios (pantalla, PDF y los dos Excel), para
 // que el dueño vea la misma lista en todos.
 // Impuesto de turismo que RECIBE Stay Here. En Monaco, Andrew 306, Justin 401,
-// Casa Amarilla, Atabey y Solara (bandera tourism_tax_sh en ops_property_owner)
-// Airbnb NO retiene el impuesto de sus reservas: entra con el payout y lo remite
-// Ingrid. Es aparte de airbnb_sh, que dice quién cobra la renta — en Casa
-// Amarilla el dueño cobra de Airbnb directo pero el impuesto llega acá.
+// Casa Amarilla, Atabey y Solara (bandera tourism_tax_sh) Airbnb NO retiene el
+// impuesto de sus reservas: entra con el payout y lo remite Ingrid.
 //
-// Se calcula como tourism_tax MENOS tax_remitted porque lo de Booking, Vrbo y
-// los cobros nuestros YA está en "Tax to Be Remitted": sumar el Tourism Tax
-// completo contaría esa parte dos veces. Solo estadías: una cancelación no
-// genera impuesto de habitación, y el reporte ya le pone tax_remitted en cero.
-function recTurismoSH(p){
-  if(!p||!p.tourism_tax_sh)return 0;
-  let t=0;
-  (p.stays||[]).forEach(function(s){
-    if(s.cancelada||s.duplicado)return;
-    t=_recN2(t+(Number(s.tourism_tax)||0)-(Number(s.tax_remitted)||0));
-  });
-  return t;
-}
+// Va en BASE CAJA, no por check-in, porque es con lo que se remite: Airbnb
+// libera el pago 24 h después del check-in, así que el check-in del último día
+// del mes se cobra el día 1 del mes siguiente. El reporte lo calcula así y
+// manda las dos puntas del corrimiento (lo que entra el día 1 y lo que sale al
+// mes que viene) para poder explicarlo abajo. Ver tourism_tax_sh_amount en
+// ops-owner-report.
+function recTurismoSH(p){return (p&&p.tourism_tax_sh)?(Number(p.tourism_tax_sh_amount)||0):0;}
 function recTurismoSHTodos(owners){
   let t=0;
   (owners||[]).forEach(function(o){(o.properties||[]).forEach(function(p){t=_recN2(t+recTurismoSH(p));});});
   return t;
+}
+// Las dos puntas, para la nota al pie del consolidado.
+function recTurismoSHCorrimiento(owners){
+  let ent=0,sal=0;
+  (owners||[]).forEach(function(o){(o.properties||[]).forEach(function(p){
+    if(!p.tourism_tax_sh)return;
+    ent=_recN2(ent+(Number(p.tourism_tax_sh_in)||0));
+    sal=_recN2(sal+(Number(p.tourism_tax_sh_out)||0));
+  });});
+  return {entra:ent,sale:sal};
 }
 // Los dueños de estas propiedades cobran de Airbnb DIRECTO: en esas estadías el
 // reporte deja Due Stay Here y Owner Payout en cero porque por aquí no pasa ese
@@ -5489,6 +5491,12 @@ async function recPdfTodos(){
   let y3b=doc.lastAutoTable.finalY+12;
   doc.setFontSize(8);doc.setTextColor(110,110,110);
   doc.text('Rent follows the owner statements: it leaves out co-host Airbnb stays, which Airbnb pays the owner directly.',40,y3b);
+  // El impuesto de Stay Here va en base caja: hay que decir de dónde sale, o el
+  // número no cuadra con la tabla de arriba y parece un error.
+  const _co=recTurismoSHCorrimiento(d.owners);
+  doc.text('Tourism Tax StayHere is on a cash basis, to match the Airbnb payout report: Airbnb releases payment 24h after check-in, so '+
+    'a check-in on the last day of the month is collected on the 1st of the next. This month it brings in '+_recCont(_co.entra)+
+    ' from last month\u2019s last day and carries out '+_recCont(_co.sale)+' to next month.',40,y3b+11,{maxWidth:700});
   doc.setTextColor(20,20,20);doc.setFontSize(10);
 
   // ---- el detalle de cada propiedad ----
