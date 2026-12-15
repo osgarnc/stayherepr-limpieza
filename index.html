@@ -1393,7 +1393,10 @@ async function renderMyEarlyLate(){
   if(error){el.innerHTML='<p class="muted" style="text-align:center;padding:20px">No se pudo cargar (¿corriste el SQL <code>fase-cleaner-earlylate.sql</code>?).</p>';return;}
   // Solo presentes y futuros: oculta los cuya fecha de evento ya pasó (desde el inicio de hoy).
   const startToday=new Date();startToday.setHours(0,0,0,0);
-  const rowsData=(data||[]).filter(e=>!e.event_at||new Date(e.event_at)>=startToday);
+  // Solo early/late CON hora programada de hoy en adelante. Un event_at NULL (extend-noche /
+  // early_backward / captura manual) NO es un evento con hora que la limpiadora deba planear y
+  // normalmente ya ocurrió → se excluye (antes `!e.event_at` los dejaba pegados para siempre).
+  const rowsData=(data||[]).filter(e=>e.event_at&&new Date(e.event_at)>=startToday);
   if(!rowsData.length){el.innerHTML='<p class="muted" style="text-align:center;padding:20px">No hay early/late próximos. Aparecerán aquí los presentes y futuros.</p>';return;}
   const svc=k=>k==='early_checkin'?['🔑 Early check-in','#ede9fe','#5b21b6']:['🕗 Late check-out','#ede9fe','#5b21b6'];
   const esc=x=>String(x==null?'':x).replace(/&/g,'&amp;').replace(/</g,'&lt;');
