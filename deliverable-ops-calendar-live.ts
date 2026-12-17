@@ -77,29 +77,50 @@ Deno.serve(async (req) => {
       } catch { /* skip */ }
 
       const rows = resvByProp[p.id] ?? [];
-      blocked.sort();
+      const blockedSet = new Set(blocked);
+      const attributed = new Set<string>();
+
+      // 3a) UNA entrada por cada reserva de canal CONOCIDA (ops_reservations) cuyas noches
+      //     estén bloqueadas. Antes se fusionaban noches BOOKING consecutivas de reservas
+      //     distintas en un solo bloque y se le ponía un solo nombre → se "tragaba" a las
+      //     demás (p. ej. dos Booking.com seguidas: solo aparecía la última). Ahora cada
+      //     reserva sale con su propio nombre y sus propias fechas.
+      const channelStays: any[] = [];
+      for (const r of rows) {
+        const ci = (r.check_in || "").slice(0, 10), co = (r.check_out || "").slice(0, 10);
+        if (!ci || !co || co < today) continue;
+        const nts = nightsOf(ci, co);
+        if (!nts.some((d) => blockedSet.has(d))) continue; // no está en el calendario bloqueado (o ya es un lead)
+        channelStays.push({
+          property_name: p.name,
+          guest_name: r.guest_name || "Reservado (canal)",
+          check_in: ci, check_out: co,
+          early_checkin_approved: !!r.early_checkin_approved,
+          late_checkout_approved: !!r.late_checkout_approved,
+          source: r.source || "channel",
+        });
+        nts.forEach((d) => attributed.add(d));
+      }
+
+      // 3b) Noches bloqueadas que NINGUNA reserva conocida cubre → bloque genérico "Reservado (canal)"
+      //     (reservas de canal que el webhook aún no capturó).
+      const leftover = blocked.filter((d) => !attributed.has(d)).sort();
       const unattributed: any[] = [];
       let i = 0;
-      while (i < blocked.length) {
-        let start = blocked[i], end = blocked[i];
-        while (i + 1 < blocked.length && blocked[i + 1] === addDays(end, 1)) { end = blocked[i + 1]; i++; }
+      while (i < leftover.length) {
+        let start = leftover[i], end = leftover[i];
+        while (i + 1 < leftover.length && leftover[i + 1] === addDays(end, 1)) { end = leftover[i + 1]; i++; }
         i++;
         const checkOut = addDays(end, 1);
         if (checkOut < today) continue;
-        // Enriquecer con nombre desde ops_reservations (webhook) por fechas.
-        const m = rows.find((x) => x.check_out === checkOut) || rows.find((x) => x.check_in <= start && x.check_out >= checkOut);
         unattributed.push({
-          property_name: p.name,
-          guest_name: m && m.guest_name ? m.guest_name : "Reservado (canal)",
-          check_in: m ? m.check_in : start,
-          check_out: m ? m.check_out : checkOut,
-          early_checkin_approved: m ? !!m.early_checkin_approved : false,
-          late_checkout_approved: m ? !!m.late_checkout_approved : false,
-          source: m ? (m.source || "channel") : "channel",
+          property_name: p.name, guest_name: "Reservado (canal)",
+          check_in: start, check_out: checkOut,
+          early_checkin_approved: false, late_checkout_approved: false, source: "channel",
         });
       }
 
-      return leadStays.concat(unattributed);
+      return leadStays.concat(channelStays, unattributed);
     }));
 
     return json({ ok: true, today, reservations: perProp.flat() });
