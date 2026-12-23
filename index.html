@@ -641,8 +641,9 @@
         <div class="field" style="margin:0"><label>Early Check-in ($)</label><input id="feeEarly" type="number" inputmode="decimal" onchange="setFee('fee_early_checkin',this.value)"></div>
         <div class="field" style="margin:0"><label>Late Check-out ($)</label><input id="feeLate" type="number" inputmode="decimal" onchange="setFee('fee_late_checkout',this.value)"></div>
         <div class="field" style="margin:0"><label>Extra huésped ($)</label><input id="feeGuest" type="number" inputmode="decimal" onchange="setFee('fee_extra_guest',this.value)"></div>
+        <div class="field" style="margin:0"><label>🧳 Maletas ($)</label><input id="feeLuggage" type="number" inputmode="decimal" onchange="setFee('fee_luggage',this.value)"></div>
       </div>
-      <div class="note" style="margin-top:12px">🧺 <b>Lavandería:</b> no tiene monto fijo — el personal <b>escribe el monto</b> en cada servicio (por eso no se configura aquí).</div>
+      <div class="note" style="margin-top:12px">🧺 <b>Lavandería</b> y 🧩 <b>Otro servicio:</b> no tienen monto fijo — el personal <b>escribe el monto</b> (y la descripción, en “Otro servicio”) en cada servicio.</div>
     </div>
   </div>
   <div id="tabSettings" class="hide">
@@ -1077,7 +1078,7 @@ window.sb = sb;
 /* ---------- ESTADO (se llena desde Supabase en loadAll) ---------- */
 let properties=[];     // {id,name}
 let staff=[];          // {id,name,address,phone,taxid,email}
-let company={name:'',address:'',ein:'',email:'',phone:'',week_start_day:1,fee_early_checkin:0,fee_late_checkout:0,fee_extra_guest:0,send_dow:0,send_hour:9};  // bill-to (company_settings)
+let company={name:'',address:'',ein:'',email:'',phone:'',week_start_day:1,fee_early_checkin:0,fee_late_checkout:0,fee_extra_guest:0,fee_luggage:0,send_dow:0,send_hour:9};  // bill-to (company_settings)
 let distribution=[];   // {id,name,email,active}
 let users=[];          // profiles: {id,user(email),name,role,staffId,active}
 let rates={};          // rates[staffId][propId] = amount
@@ -1129,7 +1130,7 @@ async function loadAll(){
   (ratesR.data||[]).forEach(r=>{(rates[r.professional_id]=rates[r.professional_id]||{})[r.property_id]=Number(r.amount);});
   staff.forEach(s=>{rates[s.id]=rates[s.id]||{};});
   distribution=(distR.data||[]).map(d=>({id:d.id,name:d.label||d.email,email:d.email,active:d.active}));
-  if(compR.data)company={name:compR.data.name||'',address:compR.data.address||'',ein:compR.data.ein||'',email:compR.data.email||'',phone:compR.data.phone||'',week_start_day:(compR.data.week_start_day??1),fee_early_checkin:Number(compR.data.fee_early_checkin||0),fee_late_checkout:Number(compR.data.fee_late_checkout||0),fee_extra_guest:Number(compR.data.fee_extra_guest||0),send_dow:Number(compR.data.send_dow??0),send_hour:Number(compR.data.send_hour??9),ivu_rate:Number(compR.data.ivu_rate??11.5)};
+  if(compR.data)company={name:compR.data.name||'',address:compR.data.address||'',ein:compR.data.ein||'',email:compR.data.email||'',phone:compR.data.phone||'',week_start_day:(compR.data.week_start_day??1),fee_early_checkin:Number(compR.data.fee_early_checkin||0),fee_late_checkout:Number(compR.data.fee_late_checkout||0),fee_extra_guest:Number(compR.data.fee_extra_guest||0),fee_luggage:Number(compR.data.fee_luggage||0),send_dow:Number(compR.data.send_dow??0),send_hour:Number(compR.data.send_hour??9),ivu_rate:Number(compR.data.ivu_rate??11.5)};
   users=(profR.data||[]).map(p=>({id:p.id,user:p.email||'',name:p.display_name,role:p.role,staffId:p.staff_id,active:p.active,canReconcile:!!p.can_reconcile}));
   reports=(repR.data||[]).map(r=>({id:r.id,staff:r.professional_id,date:r.date,description:r.description||'',photos:r.photos||[],status:r.status||'pending',pendingNote:r.pending_note||''}));
   const itemsBySub={};
@@ -1141,7 +1142,7 @@ async function loadAll(){
         bedPhotos:(i.bed_photos&&i.bed_photos.length)?i.bed_photos:[],
         damage:i.damage_note||'',damagePhoto:!!i.damage_photo,pathDamage:i.damage_photo,
         pathsDamage:((i.damage_photos&&i.damage_photos.length)?i.damage_photos:(i.damage_photo?[i.damage_photo]:[])),damageStatus:i.damage_status||'pending',rate:Number(i.rate_applied),minutes:(i.minutes==null?null:Number(i.minutes)),
-        earlyCheckin:Number(i.early_checkin||0),lateCheckout:Number(i.late_checkout||0),extraGuest:Number(i.extra_guest||0),laundry:Number(i.laundry||0),
+        earlyCheckin:Number(i.early_checkin||0),lateCheckout:Number(i.late_checkout||0),extraGuest:Number(i.extra_guest||0),laundry:Number(i.laundry||0),luggage:Number(i.luggage||0),otherDesc:i.other_desc||'',otherAmount:Number(i.other_amount||0),
         earlyStatus:i.early_status||'pending',lateStatus:i.late_status||'pending',guestStatus:i.guest_status||'pending'}));
       return {id:s.id,type:'service',staff:s.professional_id,date:s.date,items,total:Number(s.total),status:s.status,paid:s.paid,archivedAt:s.archived_at};
     }
@@ -1733,7 +1734,7 @@ async function emergencyToggle(){
   btn.disabled=false;
 }
 let selection={};
-function ensureSel(pid){if(!selection[pid])selection[pid]={cleaning:false,bedFiles:[],damageOn:false,damage:'',damageFiles:[],earlyCheckin:false,lateCheckout:false,extraGuest:false,gastos:[]};return selection[pid];}
+function ensureSel(pid){if(!selection[pid])selection[pid]={cleaning:false,bedFiles:[],damageOn:false,damage:'',damageFiles:[],earlyCheckin:false,lateCheckout:false,extraGuest:false,luggage:false,otherOn:false,otherDesc:'',otherAmt:'',gastos:[]};return selection[pid];}
 // ---------------------------------------------------------------------------
 // Reloj de la limpieza: minutos REALES por propiedad.
 // La cleaner toca "Empecé" al llegar y "Terminé" al salir. Vive aparte de
@@ -2072,6 +2073,8 @@ function renderPropList(){
             extraChk(p.id,'earlyCheckin','Early Check-in',company.fee_early_checkin,s.earlyCheckin)+
             extraChk(p.id,'lateCheckout','Late Check-out',company.fee_late_checkout,s.lateCheckout)+
             extraChk(p.id,'extraGuest','Extra huésped',company.fee_extra_guest,s.extraGuest)+
+            extraChk(p.id,'luggage','🧳 Maletas',company.fee_luggage,s.luggage)+
+            otherSvcBlock(p.id,s)+
           '</div>'+
           '<label style="display:flex;align-items:center;gap:8px;font-size:13.5px;cursor:pointer;padding:8px 10px;border:1.5px solid '+(s.damageOn?'var(--coral)':'var(--line)')+';border-radius:10px;background:'+(s.damageOn?'#FBEEE8':'#fff')+';margin-top:8px">'+
             '<input type="checkbox" '+(s.damageOn?'checked':'')+' onchange="toggleExtra(\''+p.id+'\',\'damageOn\')" style="width:18px;height:18px;accent-color:var(--coral)">'+
@@ -2105,8 +2108,20 @@ function extraChk(pid,which,label,fee,on){
     '<input type="checkbox" '+(on?'checked':'')+' onchange="toggleExtra(\''+pid+'\',\''+which+'\')" style="width:18px;height:18px;accent-color:var(--sea)">'+
     '<span style="flex:1">'+label+'</span><b>+'+money(fee||0)+'</b></label>';
 }
+// "Otro servicio": descripción OBLIGATORIA + monto que el personal escribe (como Lavandería, pero con texto).
+function otherSvcBlock(pid,s){
+  return '<label style="display:flex;align-items:center;gap:8px;font-size:13.5px;cursor:pointer;padding:8px 10px;border:1.5px solid '+(s.otherOn?'var(--sea)':'var(--line)')+';border-radius:10px;background:'+(s.otherOn?'#F1F9F8':'#fff')+'">'+
+    '<input type="checkbox" '+(s.otherOn?'checked':'')+' onchange="toggleExtra(\''+pid+'\',\'otherOn\')" style="width:18px;height:18px;accent-color:var(--sea)">'+
+    '<span style="flex:1">🧩 Otro servicio</span></label>'+
+    (s.otherOn?('<div style="display:flex;gap:8px;margin:2px 0 2px">'+
+      '<input type="text" placeholder="Descripción (obligatoria)" value="'+opsEsc(s.otherDesc||'')+'" oninput="setOther(\''+pid+'\',\'otherDesc\',this.value)" style="flex:1;padding:8px 10px;border:1.5px solid var(--line);border-radius:8px;font-size:13.5px">'+
+      '<span class="muted" style="align-self:center;font-size:13px">$</span>'+
+      '<input type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00" value="'+(s.otherAmt||'')+'" oninput="setOther(\''+pid+'\',\'otherAmt\',this.value)" style="width:82px;padding:8px;border:1.5px solid var(--line);border-radius:8px;text-align:right">'+
+    '</div>'):'');
+}
+function setOther(pid,field,val){const s=ensureSel(pid);s[field]=val;if(field==='otherAmt')recalc();}
 function propServiceTotal(pid){const s=selection[pid]||{};if(!s.cleaning)return 0;const r=(rates[currentStaff]||{})[pid]||0;
-  return r+(s.earlyCheckin?(company.fee_early_checkin||0):0)+(s.lateCheckout?(company.fee_late_checkout||0):0)+(s.extraGuest?(company.fee_extra_guest||0):0);}
+  return r+(s.earlyCheckin?(company.fee_early_checkin||0):0)+(s.lateCheckout?(company.fee_late_checkout||0):0)+(s.extraGuest?(company.fee_extra_guest||0):0)+(s.luggage?(company.fee_luggage||0):0)+(s.otherOn?(parseFloat(s.otherAmt)||0):0);}
 function recalc(){let t=0;for(const pid in selection)t+=propServiceTotal(pid)+propGastosTotal(pid);
   document.getElementById('svcTotal').textContent=money(t);return t;}
 let _sending=false;
@@ -2123,6 +2138,10 @@ async function submitAll(){
     if(hasClean&&s.damageOn){
       const hasNote=!!s.damage.trim(), hasDmgPhoto=!!(s.damageFiles&&s.damageFiles.length);
       if(!hasNote||!hasDmgPhoto){toast('Marcaste daño en '+propName(pid)+': necesita descripción Y al menos 1 foto');return;}
+    }
+    if(hasClean&&s.otherOn){
+      if(!String(s.otherDesc||'').trim()){toast('Marcaste “Otro servicio” en '+propName(pid)+': ponle una descripción');return;}
+      if(!(parseFloat(s.otherAmt)>0)){toast('Marcaste “Otro servicio” en '+propName(pid)+': ponle el monto');return;}
     }
     // Un recibo se valida por renglones: cada uno con monto y descripción, y
     // la foto del recibo una sola vez para todos.
@@ -2176,8 +2195,11 @@ async function submitAll(){
           bed_photos:bedPaths,photo_before:null,photo_after:bedPaths[0]||null,damage_note:(s.damageOn?s.damage.trim():'')||null,damage_photo:dmgPaths[0]||null,damage_photos:dmgPaths,
           early_checkin:s.earlyCheckin?(company.fee_early_checkin||0.01):0,
           late_checkout:s.lateCheckout?(company.fee_late_checkout||0.01):0,
-          extra_guest:s.extraGuest?(company.fee_extra_guest||0.01):0});
-        sent.services.push({prop:propName(pid),total:propServiceTotal(pid),bedFiles:(s.bedFiles||[]).slice(),damage:s.damageOn?(s.damage||'').trim():'',damageFiles:(s.damageFiles||[]).slice(),early:!!s.earlyCheckin,late:!!s.lateCheckout,guest:!!s.extraGuest});
+          extra_guest:s.extraGuest?(company.fee_extra_guest||0.01):0,
+          luggage:s.luggage?(company.fee_luggage||0.01):0,
+          other_desc:s.otherOn?(s.otherDesc||'').trim():null,
+          other_amount:s.otherOn?(Math.round((parseFloat(s.otherAmt)||0)*100)/100):0});
+        sent.services.push({prop:propName(pid),total:propServiceTotal(pid),bedFiles:(s.bedFiles||[]).slice(),damage:s.damageOn?(s.damage||'').trim():'',damageFiles:(s.damageFiles||[]).slice(),early:!!s.earlyCheckin,late:!!s.lateCheckout,guest:!!s.extraGuest,luggage:!!s.luggage,other:s.otherOn?{desc:(s.otherDesc||'').trim(),amount:Math.round((parseFloat(s.otherAmt)||0)*100)/100}:null});
       }
       progRender('Guardando servicio…');
       const {data:sub,error}=await sb.from('submissions').insert({type:'service',professional_id:currentStaff,date}).select().single();
@@ -6053,6 +6075,9 @@ async function editSubmission(id){
         '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px 10px">'+
           edFld('Base $','edrate-'+i.id,i.rate)+edFld('Early $','edec-'+i.id,i.earlyCheckin)+
           edFld('Late $','edlc-'+i.id,i.lateCheckout)+edFld('Huésped $','edeg-'+i.id,i.extraGuest)+
+          edFld('🧳 Maletas $','edlug-'+i.id,i.luggage)+
+          '<div class="field" style="margin:0"><label>🧩 Otro servicio</label><input id="edoth-'+i.id+'" value="'+String(i.otherDesc||'').replace(/"/g,'&quot;')+'" placeholder="descripción"></div>'+
+          edFld('Otro $','edotha-'+i.id,i.otherAmount)+
         '</div>'+
         '<div class="field" style="margin:8px 0 0"><label>Descripción de daño</label><input id="eddmg-'+i.id+'" value="'+String(i.damage||'').replace(/"/g,'&quot;')+'"></div>'+
         ((c.beds&&c.beds.length)?
@@ -6122,7 +6147,8 @@ async function saveEditService(id){
   for(const i of s.items){
     const g=k=>{const el=document.getElementById(k+'-'+i.id);return el?(parseFloat(el.value)||0):0;};
     const dEl=document.getElementById('eddmg-'+i.id);const dmg=dEl?dEl.value.trim():'';
-    const upd={rate_applied:g('edrate'),early_checkin:g('edec'),late_checkout:g('edlc'),extra_guest:g('edeg'),damage_note:dmg||null};
+    const othEl=document.getElementById('edoth-'+i.id);const othDesc=othEl?othEl.value.trim():'';
+    const upd={rate_applied:g('edrate'),early_checkin:g('edec'),late_checkout:g('edlc'),extra_guest:g('edeg'),luggage:g('edlug'),other_amount:g('edotha'),other_desc:othDesc||null,damage_note:dmg||null};
     const base=s.staff+'/'+id+'/'+i.id;
     if(editFiles['before-'+i.id]){const p=await upload(base+'_antes-'+Date.now()+extOf(editFiles['before-'+i.id]),editFiles['before-'+i.id]);if(p)upd.photo_before=p;}
     if(editFiles['after-'+i.id]){const p=await upload(base+'_despues-'+Date.now()+extOf(editFiles['after-'+i.id]),editFiles['after-'+i.id]);if(p)upd.photo_after=p;}
@@ -6801,10 +6827,11 @@ async function setDamageStatus(itemId,val){
 }
 function renderRatesWho(){document.getElementById('rateWho').innerHTML=staff.map(s=>'<option value="'+s.id+'">'+s.name+'</option>').join('');}
 function renderExtraFees(){
-  const e=document.getElementById('feeEarly'),l=document.getElementById('feeLate'),g=document.getElementById('feeGuest');
+  const e=document.getElementById('feeEarly'),l=document.getElementById('feeLate'),g=document.getElementById('feeGuest'),lu=document.getElementById('feeLuggage');
   if(e)e.value=company.fee_early_checkin||0;
   if(l)l.value=company.fee_late_checkout||0;
   if(g)g.value=company.fee_extra_guest||0;
+  if(lu)lu.value=company.fee_luggage||0;
 }
 async function setFee(field,val){
   company[field]=parseFloat(val)||0;
@@ -7159,8 +7186,8 @@ function openModal(title,inner){const ov=document.createElement('div');ov.classN
     '<button class="btn sm ghost" onclick="this.closest(\'.overlay\').remove()">Cerrar</button></div><div class="modal-body">'+inner+'</div></div>';
   document.body.appendChild(ov);}
 function imgOr(url,fake){return url?evTag(url,'width:100%;height:150px;object-fit:cover;border-radius:12px'):'<div class="fakeimg '+fake+'">Sin foto</div>';}
-function extrasLabel(i){const p=[];if((i.earlyCheckin||0)>0)p.push('Early Check-in '+money(i.earlyCheckin));if((i.lateCheckout||0)>0)p.push('Late Check-out '+money(i.lateCheckout));if((i.extraGuest||0)>0)p.push('Extra huésped '+money(i.extraGuest));if((i.laundry||0)>0)p.push('Lavandería '+money(i.laundry));return p;}
-function itemTotal(i){return (i.rate||0)+(i.earlyCheckin||0)+(i.lateCheckout||0)+(i.extraGuest||0)+(i.laundry||0);}
+function extrasLabel(i){const p=[];if((i.earlyCheckin||0)>0)p.push('Early Check-in '+money(i.earlyCheckin));if((i.lateCheckout||0)>0)p.push('Late Check-out '+money(i.lateCheckout));if((i.extraGuest||0)>0)p.push('Extra huésped '+money(i.extraGuest));if((i.luggage||0)>0)p.push('Maletas '+money(i.luggage));if((i.laundry||0)>0)p.push('Lavandería '+money(i.laundry));if((i.otherAmount||0)>0)p.push((String(i.otherDesc||'').trim()||'Otro servicio')+' '+money(i.otherAmount));return p;}
+function itemTotal(i){return (i.rate||0)+(i.earlyCheckin||0)+(i.lateCheckout||0)+(i.extraGuest||0)+(i.luggage||0)+(i.laundry||0)+(i.otherAmount||0);}
 // Minutos reales de la limpieza y lo que salio la hora. Si la cleaner no uso el
 // reloj no sale nada: no se estima.
 function minutosTag(i){
@@ -9265,12 +9292,12 @@ async function tiendaInit(){
   // noche extra: {amount, auto}. auto=true → precio del calendario (cron 5am); false → fijo.
   const pm={}; for(const r of (prices||[])){ if(r.active!==false && r.kind==='extra_night') pm[r.property_id]={amount:r.amount_cents,auto:r.auto_price===true}; }
   // Cargos fijos por propiedad (extra guest / pet fee): precio en ops_upsell_prices, igual que noche extra.
-  const feeMap={extra_guest:{},pet_fee:{}}; for(const r of (prices||[])){ if(r.active!==false && (r.kind==='extra_guest'||r.kind==='pet_fee')) feeMap[r.kind][r.property_id]=r.amount_cents; }
+  const feeMap={extra_guest:{},pet_fee:{},luggage_dropoff:{}}; for(const r of (prices||[])){ if(r.active!==false && (r.kind==='extra_guest'||r.kind==='pet_fee'||r.kind==='luggage_dropoff')) feeMap[r.kind][r.property_id]=r.amount_cents; }
   const tierBtn=(pid,kind)=>{ const n=tc[pid+'|'+kind]||0;
     // deluxe con 0 overrides usa el DEFAULT global (late: 2/3/5 PM · early: 12/11/10/7-9 AM) → no es "0 horas".
     const lbl = n ? ('🕐 '+n+' hora'+(n===1?'':'s')) : (kind==='late_delux' ? '🕐 default (3)' : kind==='early_delux' ? '🕐 default (4)' : '⚠️ 0 horas');
     return '<td style="text-align:center"><button class="btn ghost sm" onclick="tiendaTiers(\''+pid+'\',\''+kind+'\')">'+lbl+'</button></td>'; };
-  const feeCell=(pid,kind)=>{ const c=feeMap[kind][pid]; const def=kind==='extra_guest'?40:50; const v=(c!=null&&c>0)?(c/100).toFixed(2):def.toFixed(2);
+  const feeCell=(pid,kind)=>{ const c=feeMap[kind][pid]; const def=kind==='extra_guest'?40:kind==='luggage_dropoff'?20:50; const v=(c!=null&&c>0)?(c/100).toFixed(2):def.toFixed(2);
     return '<td style="text-align:center;white-space:nowrap"><span class="muted" style="font-size:12px">$</span>'+
       '<input type="number" min="0" step="0.01" value="'+v+'" placeholder="'+def.toFixed(2)+'" style="width:60px;padding:7px 6px;border:1.5px solid var(--line);border-radius:8px;text-align:right;margin-left:2px" onchange="tiendaSaveFeeCol(\''+pid+'\',\''+kind+'\',this)"></td>'; };
   const rows=(props||[]).map(p=>{
@@ -9287,14 +9314,14 @@ async function tiendaInit(){
       '<input type="number" min="0" step="0.01" value="'+xval+'" placeholder="'+(auto?'auto':'—')+'" '+(auto?'disabled':'')+' '+
       'style="width:64px;padding:7px 6px;border:1.5px solid var(--line);border-radius:8px;text-align:right;margin-left:2px'+(auto?';background:#f1f5f9;color:#64748b':'')+'" '+
       'onchange="tiendaSaveExtra(\''+p.id+'\',this)"></td>';
-    const eg=feeCell(p.id,'extra_guest'); const pf=feeCell(p.id,'pet_fee');
+    const eg=feeCell(p.id,'extra_guest'); const pf=feeCell(p.id,'pet_fee'); const lug=feeCell(p.id,'luggage_dropoff');
     const on=p.use_own_checkout===true;
     const tog='<td style="text-align:center"><label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer" title="Propio = cobra con Stripe en página propia. Host Co = tienda Host Co.">'+
       '<input type="checkbox" '+(on?'checked':'')+' onchange="tiendaToggleOwn(\''+p.id+'\',this)"> '+
       '<span style="font-size:12px;font-weight:700;color:'+(on?'#166534':'#6b7885')+'">'+(on?'🟢 Propio':'Host Co')+'</span></label></td>';
-    return '<tr><td>'+opsEsc(p.name)+'</td>'+early+deluxE+late+delux+extra+eg+pf+tog+'</tr>';
+    return '<tr><td>'+opsEsc(p.name)+'</td>'+early+deluxE+late+delux+extra+eg+pf+lug+tog+'</tr>';
   }).join('');
-  tb.innerHTML='<thead><tr><th>Propiedad</th><th style="text-align:center">Early check-in</th><th style="text-align:center">🌅 Early Deluxe</th><th style="text-align:center">Late check-out</th><th style="text-align:center">🌟 Late Deluxe</th><th style="text-align:center">Noche extra</th><th style="text-align:center">👤 Extra guest</th><th style="text-align:center">🐾 Pet fee</th><th style="text-align:center">Checkout</th></tr></thead><tbody>'+(rows||'<tr><td class="muted" style="padding:16px">No hay propiedades.</td></tr>')+'</tbody>';
+  tb.innerHTML='<thead><tr><th>Propiedad</th><th style="text-align:center">Early check-in</th><th style="text-align:center">🌅 Early Deluxe</th><th style="text-align:center">Late check-out</th><th style="text-align:center">🌟 Late Deluxe</th><th style="text-align:center">Noche extra</th><th style="text-align:center">👤 Extra guest</th><th style="text-align:center">🐾 Pet fee</th><th style="text-align:center">🧳 Maletas</th><th style="text-align:center">Checkout</th></tr></thead><tbody>'+(rows||'<tr><td class="muted" style="padding:16px">No hay propiedades.</td></tr>')+'</tbody>';
 }
 // ── Editor de tramos por hora (modal) ──
 let _tiendaTierCtx=null;
