@@ -7983,9 +7983,10 @@ function storeRender(){
   let h='<h3 style="margin:4px 0 10px;font-size:16px">'+opsEsc(stPropName(pid))+'</h3>';
   const vb=(v,l)=>'<button class="'+((_st.view||'cat')===v?'on':'')+'" onclick="_st.view=\''+v+'\';storeRender()">'+l+'</button>';
   const nHeld=_st.sessions.filter(x=>x.status==='held').length;
-  h+='<div class="tabs" style="margin:4px 0 4px">'+vb('cfg','⚙️ Ajustes y mensaje')+vb('cat','🛍️ Catálogo')+vb('alm','🏬 Inventario en almacén')+vb('vit','🗄️ Inventario en vitrina')+vb('nev','🧊 Inventario en nevera')+vb('dep','💳 Depósitos'+(nHeld?' ('+nHeld+')':''))+vb('rep','📊 Reportes')+'</div>';
+  h+='<div class="tabs" style="margin:4px 0 4px">'+vb('cfg','⚙️ Ajustes y mensaje')+vb('cat','🛍️ Catálogo')+vb('alm','🏬 Inventario en almacén')+vb('vit','🗄️ Inventario en vitrina')+vb('nev','🧊 Inventario en nevera')+vb('rec','🔄 Recarga')+vb('dep','💳 Depósitos'+(nHeld?' ('+nHeld+')':''))+vb('rep','📊 Reportes')+'</div>';
   if(_st.view==='cfg'){ body.innerHTML=h+storeCfgHtml(c); storeDrawQr(); return; }
   if(_st.view==='alm'||_st.view==='vit'||_st.view==='nev'){ body.innerHTML=h+storeInvHtml(_st.view); return; }
+  if(_st.view==='rec'){ body.innerHTML=h+storeRfHtml(); storeRfPrevs(); return; }
   if(_st.view==='dep'){ body.innerHTML=h+storeDepHtml(); return; }
   if(_st.view==='rep'){ body.innerHTML=h+'<div id="storeRep"><span class="muted">Cargando…</span></div>'; storeRepLoad(); return; }
   h+='<div id="storeStats" style="display:flex;flex-wrap:wrap;gap:8px;margin:12px 0">'+storeStatsHtml()+'</div>';
@@ -8195,14 +8196,14 @@ async function storeManualPhotos(sid,groups){
   const paths=[...new Set(out.flatMap(o=>[o.prev&&o.prev.photo_path,o.cur&&o.cur.photo_path]).filter(Boolean))];
   const urls={};
   if(paths.length){ const r=await sb.storage.from('store-photos').createSignedUrls(paths,3600); (r.data||[]).forEach(u=>{ if(u.signedUrl) urls[u.path]=u.signedUrl; }); }
-  return out.map(o=>({prev:o.prev?{url:urls[o.prev.photo_path]||null,at:o.prev.created_at}:null,cur:o.cur?{url:urls[o.cur.photo_path]||null,at:o.cur.created_at}:null}));
+  return out.map(o=>({prev:o.prev?{url:urls[o.prev.photo_path]||null,at:o.prev.created_at,refill:!o.prev.session_id}:null,cur:o.cur?{url:urls[o.cur.photo_path]||null,at:o.cur.created_at}:null}));
 }
 function storeManualPhotoBox(gi,ph){
   const img=u=>'<img src="'+u+'" onclick="window.open(this.src,\'_blank\')" style="width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:8px;cursor:zoom-in;background:#f1f5f9">';
   const empty=t=>'<div style="width:100%;aspect-ratio:3/4;border-radius:8px;background:#f1f5f9;display:flex;align-items:center;justify-content:center;text-align:center;font-size:12px;color:var(--muted);padding:6px;box-sizing:border-box">'+t+'</div>';
   const lab=t=>'<div style="font-size:11.5px;font-weight:700;margin-bottom:3px">'+t+'</div>';
   return '<div style="display:flex;gap:8px;margin:6px 0 8px">'+
-    '<div style="flex:1;min-width:0">'+lab('Previous count'+(ph.prev&&ph.prev.at?' · <span class="muted" style="font-weight:400">'+fmtLockDT(ph.prev.at)+'</span>':''))+(ph.prev&&ph.prev.url?img(ph.prev.url):empty('No previous photo'))+'</div>'+
+    '<div style="flex:1;min-width:0">'+lab((ph.prev&&ph.prev.refill?'After restock':'Previous count')+(ph.prev&&ph.prev.at?' · <span class="muted" style="font-weight:400">'+fmtLockDT(ph.prev.at)+'</span>':''))+(ph.prev&&ph.prev.url?img(ph.prev.url):empty('No previous photo'))+'</div>'+
     '<div style="flex:1;min-width:0">'+lab('Now')+'<div id="smPrev'+gi+'">'+(ph.cur&&ph.cur.url?img(ph.cur.url):empty('No photo yet'))+'</div>'+
       '<label class="btn sm ghost" style="display:block;text-align:center;margin-top:5px;cursor:pointer">📷 '+(ph.cur?'Change photo':'Upload photo')+
       '<input type="file" class="smfp" data-g="'+gi+'" accept="image/*" onchange="storeManualPreview(this)" style="display:none"></label></div></div>';
@@ -8326,7 +8327,7 @@ async function storeManualReport(sid){
       });
       body+='<div style="page-break-inside:avoid;break-inside:avoid;margin:0 0 18px">'+
         '<h3 style="margin:0 0 8px;font-size:15px;border-bottom:2px solid #0b8281;padding-bottom:4px">'+E(storeEnShelf(g.name))+'</h3>'+
-        '<div style="display:flex;gap:10px;margin-bottom:8px">'+box('Previous count'+(ph.prev&&ph.prev.at?' · '+fmtLockDT(ph.prev.at):''),prevSrc)+box('After check-out',nowSrc)+'</div>'+
+        '<div style="display:flex;gap:10px;margin-bottom:8px">'+box((ph.prev&&ph.prev.refill?'After restock':'Previous count')+(ph.prev&&ph.prev.at?' · '+fmtLockDT(ph.prev.at):''),prevSrc)+box('After check-out',nowSrc)+'</div>'+
         '<table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="background:#f8fafc"><th style="text-align:left;padding:5px 6px">Item</th><th style="text-align:right;padding:5px 6px">Price</th><th style="padding:5px 6px">Expected</th><th style="padding:5px 6px">Counted</th><th style="padding:5px 6px">Missing</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
     }
     const now=new Date(Date.now()-4*3600e3);
@@ -8338,7 +8339,7 @@ async function storeManualReport(sid){
       '<div style="margin-top:12px;padding:10px 12px;border-radius:8px;background:'+(total?'#fef2f2':'#f0fdf4')+';font-size:13px">'+
       (counted<all?'<div style="color:#b45309;margin-bottom:4px">'+(all-counted)+' item(s) not counted yet.</div>':'')+
       (missingLines.length?'<b>Items used:</b><br>'+missingLines.join('<br>')+'<div style="margin-top:6px;font-size:15px"><b>Total: '+money(total)+'</b></div>':'<b>No items missing.</b>')+'</div>'+
-      '<div style="font-size:11px;color:#64748b;margin-top:8px">Each shelf shows the photo from the previous count next to the photo taken after check-out. Prices are as marked on the display case.</div></div>';
+      '<div style="font-size:11px;color:#64748b;margin-top:8px">Each shelf shows the photo from the previous count or restock next to the photo taken after check-out. Prices are as marked on the display case.</div></div>';
     const el=document.createElement('div');
     el.style.cssText='width:740px;background:#fff;color:#0f172a;font-family:-apple-system,Helvetica,Arial,sans-serif;padding:8px';
     el.innerHTML=head+body; // html2pdf lo clona en su propio contenedor: no hace falta meterlo en la página
@@ -8419,8 +8420,8 @@ async function storeSessionPhotos(sid){
 }
 // ── 📦 Inventario por lugar: 🏬 almacén · 🗄️ vitrina · 🧊 nevera ───────────────────────────
 // Libro ops_store_stock_moves con place = 'display' (vitrina/nevera, según el piso del artículo) o
-// 'storage' (almacén). Ventas salen de la exhibición y el bot repone solo desde el almacén
-// (traspaso 'transfer'). Conteo físico = fija lo que hay en ESE lugar (delta 'adjust').
+// 'storage' (almacén). Ventas salen de la exhibición; la reposición es SIEMPRE manual
+// (traspaso 'transfer', aquí o en 🔄 Recarga). Conteo físico = fija lo que hay en ESE lugar (delta 'adjust').
 const STORE_MV={initial:'🟦 Inicial',adjust:'⚖️ Conteo físico',in:'📥 Entrada',sale:'🛒 Venta',loss:'🗑️ Pérdida',transfer:'🔁 Reposición'};
 const STORE_PLACE={alm:{loc:null,place:'storage',t:'Almacén'},vit:{loc:'vitrina',place:'display',t:'Vitrina'},nev:{loc:'nevera',place:'display',t:'Nevera'}};
 function stQ(p,place){ const r=_st.stock[p.id]; return r==null?null:(place==='storage'?r.s:r.d); }
@@ -8489,6 +8490,153 @@ async function storeInvSave(view){
   const {error}=await sb.from('ops_store_stock_moves').insert(ins);
   if(error){ toast('No se guardó: '+error.message); return; }
   toast('✅ Guardado'); _st.view=view; await storeLoadProp(_st.cur);
+}
+// ── 🔄 Recarga (dueño, 2026-12-23) ─────────────────────────────────────────────────────────
+// Por piso físico: lo que se añade (del almacén o compra nueva), lo que se retira y la FOTO de cómo
+// quedó. La foto pasa a ser la referencia del piso (ops_store_counts sin session_id + ref_photo_path)
+// y sale como "foto anterior" en el próximo cuadre. Nada se guarda hasta tocar "Guardar recarga".
+// El borrador vive en _st.rf[propiedad], así no se pierde al cambiar de pestaña.
+function storeRf(){ _st.rf=_st.rf||{}; return _st.rf[_st.cur]=_st.rf[_st.cur]||{q:{},ph:{},news:[],note:''}; }
+function storeRfGroups(){
+  const gs=[];
+  _st.shelves.filter(s=>s.active!==false).forEach(s=>{ let g=gs.find(x=>x.name===s.name); if(!g) gs.push(g={key:s.id,name:s.name,location:s.location,zones:[],prods:[]});
+    g.zones.push(s); _st.products.filter(p=>p.active!==false&&p.shelf_id===s.id).forEach(p=>g.prods.push({p,z:s})); });
+  return gs;
+}
+function storeRfCur(id){ const r=_st.stock[id]; return r==null?0:r.d; }
+function storeRfLeft(id){ const q=storeRf().q[id]||{}; return storeRfCur(id)+(q.x||0)+(q.b||0)-(q.r||0); }
+function storeRfHtml(){
+  const rf=storeRf(), gs=storeRfGroups();
+  const inp='padding:7px 4px;border:1.5px solid var(--line);border-radius:8px;width:100%;text-align:center;box-sizing:border-box;display:block;margin-top:2px;font-size:16px';
+  const open=_st.sessions.filter(x=>x.status==='held');
+  let h='<p class="muted" style="font-size:12.5px;margin:10px 0 8px">Anota solo lo que cambiaste y toma la foto de cómo quedó el piso. Esa foto será la <b>foto anterior</b> del próximo cuadre. <b>Almacén</b> lo pasa del almacén al piso (entre paréntesis, cuántos quedan); <b>Compra</b> es mercancía nueva que va directo al piso; <b>Retiré</b> la devuelve al almacén.</p>';
+  if(open.length) h+='<div style="margin:0 0 10px;padding:9px 11px;border:1.5px solid #f59e0b;background:#fffbeb;border-radius:8px;font-size:13px">⚠️ <b>Cuadre sin cerrar:</b> '+open.map(x=>opsEsc(x.guest_name||'huésped')+(x.check_out?' (sale '+x.check_out+')':'')).join(', ')+'. Si ya salió, haz primero su cuadre en Depósitos: si recargas antes, no se podrá saber qué consumió.</div>';
+  gs.forEach((g,gi)=>{
+    const ph=rf.ph[g.key], multi=g.zones.length>1;
+    h+='<div style="border:1.5px solid var(--line);border-radius:12px;padding:12px;margin-bottom:12px"><div style="font-weight:800;font-size:15px;margin-bottom:8px">'+(STORE_LOC[g.location]||'').split(' ')[0]+' '+opsEsc(g.name)+'</div>'+
+      '<div style="display:flex;gap:10px;max-width:420px;margin-bottom:8px">'+
+      '<div style="flex:1;min-width:0"><div style="font-size:11.5px;font-weight:700;margin-bottom:3px">Foto anterior</div><div id="rfPrev'+gi+'">'+storeRfImg(null,'Cargando…')+'</div></div>'+
+      '<div style="flex:1;min-width:0"><div style="font-size:11.5px;font-weight:700;margin-bottom:3px">Cómo quedó</div><div id="rfNow'+gi+'">'+storeRfImg(ph&&ph.url,'Sin foto nueva')+'</div></div></div>'+
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">'+
+      '<label class="btn sm" style="cursor:pointer">📷 Tomar foto<input type="file" accept="image/*" capture="environment" style="display:none" onchange="storeRfPhoto('+gi+',\''+g.key+'\',this)"></label>'+
+      '<label class="btn sm ghost" style="cursor:pointer">🖼️ Elegir de galería<input type="file" accept="image/*" style="display:none" onchange="storeRfPhoto('+gi+',\''+g.key+'\',this)"></label></div>'+
+      '';
+    g.prods.forEach(({p,z})=>{
+      const q=rf.q[p.id]||{}, sq=stQ(p,'storage');
+      const f=(k,l)=>'<label style="font-size:11px;color:var(--muted);text-align:center;width:84px">'+l+'<input type="number" min="0" inputmode="numeric" style="'+inp+'" value="'+(q[k]||'')+'" oninput="storeRfSet(\''+p.id+'\',\''+k+'\',this.value)"></label>';
+      h+='<div style="display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;padding:9px 0;border-top:1px solid var(--line)">'+
+        '<div style="flex:1 1 210px;min-width:0"><b style="font-size:13.5px">'+opsEsc(p.name)+'</b>'+(multi&&z.zone?' <span class="muted" style="font-size:11.5px">'+opsEsc(z.zone)+'</span>':'')+
+        '<div style="font-size:12.5px">Hay '+storeRfCur(p.id)+' → queda <span id="rfL'+p.id+'">'+storeRfLeftHtml(p)+'</span></div></div>'+
+        '<div style="display:flex;gap:6px">'+f('x','Almacén ('+(sq==null?0:sq)+')')+f('b','Compra +')+f('r','Retiré −')+'</div></div>';
+    });
+    rf.news.forEach((n,ni)=>{ if(n.g!==g.key) return;
+      const t=(k,phd,w,extra)=>'<input value="'+opsEsc(n[k]||'')+'" placeholder="'+phd+'" '+(extra||'')+' oninput="storeRf().news['+ni+'].'+k+'=this.value" style="padding:7px 8px;border:1.5px solid var(--line);border-radius:8px;flex:1 1 '+w+'px;min-width:0;box-sizing:border-box">';
+      const z=g.zones.find(y=>y.id===n.shelf)||g.zones[0];
+      h+='<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px;padding:8px;background:#f0fdfa;border-radius:8px"><b style="font-size:12.5px;flex-basis:100%">🆕 Artículo nuevo</b>'+t('name','Nombre',150)+t('name_en','Nombre en inglés',150)+
+        (multi?'<select onchange="storeRf().news['+ni+'].shelf=this.value;storeRender()" style="padding:7px 8px;border:1.5px solid var(--line);border-radius:8px">'+g.zones.map(y=>'<option value="'+y.id+'" '+(y.id===z.id?'selected':'')+'>'+opsEsc(y.zone||y.name)+'</option>').join('')+'</select>':'')+
+        t('price','Precio $'+(z.price_cents!=null?' ('+stD(z.price_cents)+')':''),90,'inputmode="decimal"')+t('qty','Cantidad',80,'type="number" min="1" inputmode="numeric"')+
+        '<button class="btn ghost sm" title="Quitar" onclick="storeRf().news.splice('+ni+',1);storeRender()">🗑️</button></div>'; });
+    h+='<button class="btn ghost sm" style="margin-top:8px" onclick="storeRf().news.push({g:\''+g.key+'\',shelf:\''+g.zones[0].id+'\'});storeRender()">➕ Artículo nuevo en este piso</button></div>';
+  });
+  h+='<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><input value="'+opsEsc(rf.note)+'" oninput="storeRf().note=this.value" placeholder="Nota (opcional)" style="flex:1 1 220px;padding:9px 10px;border:1.5px solid var(--line);border-radius:8px"><button class="btn" id="rfSave" onclick="storeRfSave()">💾 Guardar recarga</button></div>';
+  return h;
+}
+function storeRfImg(u,t){
+  return u?'<img src="'+u+'" onclick="window.open(this.src,\'_blank\')" style="width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:8px;cursor:zoom-in;background:#f1f5f9;display:block">'
+    :'<div style="width:100%;aspect-ratio:3/4;border-radius:8px;background:#f1f5f9;display:flex;align-items:center;justify-content:center;text-align:center;font-size:12px;color:var(--muted);padding:6px;box-sizing:border-box">'+t+'</div>';
+}
+function storeRfLeftHtml(p){
+  const n=storeRfLeft(p.id), ch=n!==storeRfCur(p.id);
+  return '<b style="color:'+(n<0?'#b91c1c':ch?'#0b8281':'inherit')+'">'+n+'</b><span class="muted" style="font-size:11px"> (debe haber '+p.par_qty+')</span>';
+}
+function storeRfSet(id,k,v){
+  const rf=storeRf(), q=rf.q[id]=rf.q[id]||{}; q[k]=Math.max(0,parseInt(v,10)||0);
+  const el=document.getElementById('rfL'+id), p=_st.products.find(x=>x.id===id); if(el&&p) el.innerHTML=storeRfLeftHtml(p);
+}
+function storeRfPhoto(gi,key,inp){
+  const f=inp.files&&inp.files[0]; if(!f) return;
+  const rf=storeRf(); if(rf.ph[key]) URL.revokeObjectURL(rf.ph[key].url);
+  rf.ph[key]={f,url:URL.createObjectURL(f)}; inp.value='';
+  document.getElementById('rfNow'+gi).innerHTML=storeRfImg(rf.ph[key].url);
+}
+async function storeRfPrevs(){
+  const pid=_st.cur, gs=storeRfGroups(); let phs=[];
+  try{ phs=await storeManualPhotos(null,gs.map(g=>({shelfIds:g.zones.map(z=>z.id),refs:g.zones.filter(z=>z.ref_photo_path).map(z=>({photo_path:z.ref_photo_path,created_at:z.ref_photo_at||'',session_id:'ref',shelf_id:z.id}))}))); }catch(e){ toast('Fotos: '+e.message); }
+  if(_st.cur!==pid||_st.view!=='rec') return;
+  gs.forEach((g,gi)=>{ const el=document.getElementById('rfPrev'+gi), v=phs[gi]&&(phs[gi].prev||phs[gi].cur); if(el) el.innerHTML=storeRfImg(v&&v.url,'Sin foto anterior')+(v&&v.at?'<div class="muted" style="font-size:11px;margin-top:2px">'+fmtLockDT(v.at)+'</div>':''); });
+}
+// Reduce la foto del celular (máx 1800px) para que suba rápido; si no se puede, sube la original.
+async function storeRfShrink(f){
+  const url=URL.createObjectURL(f);
+  try{
+    const im=await new Promise((ok,ko)=>{ const i=new Image(); i.onload=()=>ok(i); i.onerror=ko; i.src=url; });
+    const k=Math.min(1,1800/Math.max(im.width,im.height)), c=document.createElement('canvas');
+    c.width=Math.round(im.width*k); c.height=Math.round(im.height*k); c.getContext('2d').drawImage(im,0,0,c.width,c.height);
+    return await new Promise(ok=>c.toBlob(b=>ok(b||f),'image/jpeg',0.85));
+  }catch(_e){ return f; } finally{ URL.revokeObjectURL(url); }
+}
+async function storeRfSave(){
+  const pid=_st.cur, rf=storeRf(), gs=storeRfGroups(), lines=[], warn=[], pars=[], moves=[], news=[], touched=new Set();
+  for(const g of gs) for(const {p} of g.prods){
+    const q=rf.q[p.id]||{}, x=q.x||0, b=q.b||0, r=q.r||0; if(!x&&!b&&!r) continue;
+    const left=storeRfLeft(p.id), st=Math.max(0,stQ(p,'storage')||0);
+    if(left<0){ toast(p.name+': retiras más de lo que hay'); return; }
+    if(x>st) warn.push(p.name+': el almacén tiene '+st+' y pasas '+x);
+    if(x) moves.push({product_id:p.id,kind:'transfer',qty:-x,place:'storage'},{product_id:p.id,kind:'transfer',qty:x,place:'display'});
+    if(b) moves.push({product_id:p.id,kind:'in',qty:b,place:'display'});
+    if(r) moves.push({product_id:p.id,kind:'transfer',qty:-r,place:'display'},{product_id:p.id,kind:'transfer',qty:r,place:'storage'});
+    if(left>p.par_qty) pars.push({p,to:left});
+    lines.push('• '+p.name+': '+storeRfCur(p.id)+' → '+left); touched.add(g.key);
+  }
+  for(const n of rf.news){
+    const name=(n.name||'').trim(), qty=parseInt(n.qty,10)||0, price=stC(n.price), z=_st.shelves.find(s=>s.id===n.shelf);
+    if(!name||qty<1){ toast('Artículo nuevo: pon nombre y cantidad'); return; }
+    if(price===undefined||(price==null&&(!z||z.price_cents==null))){ toast(name+': pon el precio'); return; }
+    news.push({qty,row:{property_id:pid,shelf_id:n.shelf,name,name_en:(n.name_en||'').trim()||null,price_cents:price,par_qty:qty}});
+    lines.push('• 🆕 '+name+': '+qty); touched.add(n.g);
+  }
+  const photos=gs.filter(g=>rf.ph[g.key]);
+  if(!lines.length&&!photos.length){ toast('No hay cambios ni fotos'); return; }
+  const noPh=gs.filter(g=>touched.has(g.key)&&!rf.ph[g.key]).map(g=>g.name);
+  const msg='¿Guardar esta recarga?\n\n'+(lines.join('\n')||'Solo fotos')+(photos.length?'\n\n📷 Fotos: '+photos.map(g=>g.name).join(', '):'')+
+    (noPh.length?'\n\n⚠️ Sin foto nueva: '+noPh.join(', '):'')+(warn.length?'\n\n⚠️ '+warn.join('\n⚠️ '):'')+
+    (pars.length?'\n\nSube el "Debe haber":\n'+pars.map(x=>'• '+x.p.name+': '+x.p.par_qty+' → '+x.to).join('\n'):'');
+  if(!confirm(msg)) return;
+  const btn=document.getElementById('rfSave'); btn.disabled=true;
+  let who='Panel'; try{ const u=(await sb.auth.getUser()).data.user; if(u&&u.email) who=u.email.split('@')[0]; }catch(_e){}
+  const note='Recarga'+(rf.note.trim()?' — '+rf.note.trim():''), made=[], up=[], fails=[];
+  try{
+    // 1) Fotos al almacenamiento primero: si falla la señal, el inventario no se ha tocado.
+    for(const g of photos){
+      toast('📤 Subiendo foto '+(up.length+1)+' de '+photos.length+'…');
+      const b=await storeRfShrink(rf.ph[g.key].f), path='ref/'+pid+'/'+g.zones[0].id+'-refill-'+Date.now()+'.jpg';
+      const r=await sb.storage.from('store-photos').upload(path,b,{contentType:b.type||'image/jpeg'});
+      if(r.error) throw new Error('Foto de '+g.name+': '+r.error.message);
+      up.push({g,path});
+    }
+    // 2) Artículos nuevos y movimientos (los movimientos van en un solo insert: todo o nada).
+    for(const n of news){
+      n.row.sort=Math.max(-1,..._st.products.filter(p=>p.shelf_id===n.row.shelf_id).map(p=>p.sort||0))+1+made.length;
+      const r=await sb.from('ops_store_products').insert(n.row).select().single();
+      if(r.error) throw new Error(n.row.name+': '+r.error.message);
+      made.push(r.data.id); moves.push({product_id:r.data.id,kind:'in',qty:n.qty,place:'display'});
+    }
+    if(moves.length){ const r=await sb.from('ops_store_stock_moves').insert(moves.map(m=>({...m,property_id:pid,note,created_by:who}))); if(r.error) throw new Error(r.error.message); }
+  }catch(e){
+    if(made.length) await sb.from('ops_store_products').delete().in('id',made); // sin dejar artículos a medias
+    btn.disabled=false; toast('❌ No se guardó: '+e.message); return;
+  }
+  // 3) El inventario ya quedó: desde aquí un fallo se avisa, pero no se repite la recarga.
+  delete _st.rf[pid];
+  for(const x of pars){ const r=await sb.from('ops_store_products').update({par_qty:x.to}).eq('id',x.p.id); if(r.error) fails.push('Debe haber de '+x.p.name); }
+  for(const {g,path} of up){
+    const a=await sb.from('ops_store_counts').insert({property_id:pid,session_id:null,shelf_id:g.zones[0].id,photo_path:path,taken_by:who,ai:{refill:true,source:'panel'}});
+    const b=await sb.from('ops_store_shelves').update({ref_photo_path:path,ref_side_path:null,ref_photo_at:new Date().toISOString()}).in('id',g.zones.map(z=>z.id));
+    if(a.error||b.error) fails.push('Foto de '+g.name);
+  }
+  await storeLoadProp(pid);
+  if(fails.length) alert('La recarga se guardó, pero falló: '+fails.join(', ')+'. No repitas las cantidades; corrige solo eso.');
+  else toast('✅ Recarga guardada');
 }
 async function storeInstr(lang,txt){
   const c=_st.cfg[_st.cur]; const ins=Object.assign({},c.instructions||{}); ins[lang]=txt.split('\n').map(x=>x.trim()).filter(Boolean);
