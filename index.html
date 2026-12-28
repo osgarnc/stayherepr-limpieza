@@ -583,7 +583,7 @@
   </div>
   <div id="tabCharges" class="card hide" style="padding:18px">
     <div class="sectitle"><h2>Cargos de limpieza aplicados</h2></div>
-    <p class="muted" style="font-size:13.5px;margin-top:-4px">Early Check-in, Late Check-out y Extra huésped que el personal aplicó en los servicios. Lleva el control de cuáles ya facturaste.</p>
+    <p class="muted" style="font-size:13.5px;margin-top:-4px">Early Check-in, Late Check-out, Extra huésped y Maletas que el personal aplicó en los servicios. Lleva el control de cuáles ya facturaste.</p>
     <div class="tabs" style="margin-bottom:12px">
       <button id="chgTabPending" class="on" onclick="setChargeView('pending')">⏳ Pendientes <span id="chgCountPending"></span></button>
       <button id="chgTabDone" onclick="setChargeView('done')">✅ Resueltos <span id="chgCountDone"></span></button>
@@ -596,7 +596,7 @@
   </div>
   <div id="tabEarlylate" class="card hide" style="padding:18px">
     <div class="sectitle"><h2>🕐 Early / Late — registro histórico</h2></div>
-    <p class="muted" style="font-size:13.5px;margin-top:-4px">Todos los early check-in y late check-out <b>facturados</b>: los que el huésped <b>pagó por el enlace</b> (store) y los que el <b>personal aplicó</b> en sus servicios (marcados como facturados). Busca por huésped, propiedad, fecha, tipo u origen.</p>
+    <p class="muted" style="font-size:13.5px;margin-top:-4px">Todos los early check-in, late check-out y maletas <b>facturados</b>: los que el huésped <b>pagó por el enlace</b> (store) y los que el <b>personal aplicó</b> en sus servicios (marcados como facturados). Busca por huésped, propiedad, fecha, tipo u origen.</p>
     <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px">
       <input id="elSearch" oninput="renderEarlyLateHist()" placeholder="🔎 Buscar…" style="flex:1;padding:9px 12px;border:1.5px solid var(--line);border-radius:10px">
       <button class="btn ghost sm" onclick="document.getElementById('elSearch').value='';renderEarlyLateHist()">Limpiar</button>
@@ -1158,7 +1158,7 @@ async function loadAll(){
         damage:i.damage_note||'',damagePhoto:!!i.damage_photo,pathDamage:i.damage_photo,
         pathsDamage:((i.damage_photos&&i.damage_photos.length)?i.damage_photos:(i.damage_photo?[i.damage_photo]:[])),damageStatus:i.damage_status||'pending',rate:Number(i.rate_applied),minutes:(i.minutes==null?null:Number(i.minutes)),
         earlyCheckin:Number(i.early_checkin||0),lateCheckout:Number(i.late_checkout||0),extraGuest:Number(i.extra_guest||0),laundry:Number(i.laundry||0),luggage:Number(i.luggage||0),otherDesc:i.other_desc||'',otherAmount:Number(i.other_amount||0),
-        earlyStatus:i.early_status||'pending',lateStatus:i.late_status||'pending',guestStatus:i.guest_status||'pending'}));
+        earlyStatus:i.early_status||'pending',lateStatus:i.late_status||'pending',guestStatus:i.guest_status||'pending',luggageStatus:i.luggage_status||'pending'}));
       return {id:s.id,type:'service',staff:s.professional_id,date:s.date,items,total:Number(s.total),status:s.status,paid:s.paid,archivedAt:s.archived_at};
     }
     return {id:s.id,type:'expense',staff:s.professional_id,date:s.date,prop:s.property_id,desc:s.expense_desc||'',
@@ -5849,7 +5849,7 @@ function renderCharges(){
   const el=document.getElementById('chargesTable');if(!el)return;
   const all=[];
   subs.filter(s=>s.type==='service').forEach(s=>(s.items||[]).forEach(i=>{
-    [['early','Early Check-in',i.earlyCheckin,i.earlyStatus],['late','Late Check-out',i.lateCheckout,i.lateStatus],['guest','Extra huésped',i.extraGuest,i.guestStatus]].forEach(function(c){
+    [['early','Early Check-in',i.earlyCheckin,i.earlyStatus],['late','Late Check-out',i.lateCheckout,i.lateStatus],['guest','Extra huésped',i.extraGuest,i.guestStatus],['luggage','Maletas',i.luggage,i.luggageStatus]].forEach(function(c){
       if((c[2]||0)>0)all.push({itemId:i.id,key:c[0],label:c[1],amt:c[2],status:c[3]||'pending',staff:s.staff,date:s.date,prop:i.prop,svcStatus:s.status});
     });
   }));
@@ -5874,8 +5874,8 @@ function renderCharges(){
     (rows||'<tr><td colspan="7" class="muted" style="padding:24px;text-align:center">'+vacio+'</td></tr>');
 }
 async function setChargeStatus(itemId,key,val){
-  const field={early:'early_status',late:'late_status',guest:'guest_status'}[key];
-  const local={early:'earlyStatus',late:'lateStatus',guest:'guestStatus'}[key];
+  const field={early:'early_status',late:'late_status',guest:'guest_status',luggage:'luggage_status'}[key];
+  const local={early:'earlyStatus',late:'lateStatus',guest:'guestStatus',luggage:'luggageStatus'}[key];
   const {error}=await sb.from('submission_items').update({[field]:val}).eq('id',itemId);
   if(error){console.error(error);toast('No se pudo actualizar (¿corriste el SQL de cargos?)');return;}
   subs.forEach(s=>(s.items||[]).forEach(i=>{if(i.id===itemId)i[local]=val;}));
@@ -5917,7 +5917,7 @@ function renderEarlyLateHist(){
   });});
   // 2) Cleaner: early/late que el personal aplicó en servicios y ya están FACTURADOS (billed).
   (subs||[]).filter(s=>s.type==='service').forEach(s=>(s.items||[]).forEach(i=>{
-    [['🔑 Early',i.earlyCheckin,i.earlyStatus],['🕗 Late',i.lateCheckout,i.lateStatus]].forEach(function(c){
+    [['🔑 Early',i.earlyCheckin,i.earlyStatus],['🕗 Late',i.lateCheckout,i.lateStatus],['🧳 Maletas',i.luggage,i.luggageStatus]].forEach(function(c){
       if((c[1]||0)>0 && c[2]==='billed') rows.push({
         fecha:s.date||'', origen:'🧹 Cleaner', tipo:c[0], prop:propName(i.prop),
         quien:staffName(s.staff), ci:'', co:'', hora:'', monto:money(c[1]), nota:'facturado'
@@ -7899,7 +7899,7 @@ async function msgUpsellSendLink(lead,kind,name){
 }
 async function msgLoadCleaners(){
   const tb=document.getElementById('msgCleanersTable');
-  const {data,error}=await msgC().from('ops_cleaners').select('id,name,telegram_chat_id,phone,active,property_ids,accepts_charges').order('name');
+  const {data,error}=await msgC().from('ops_cleaners').select('id,name,telegram_chat_id,phone,active,property_ids,accepts_charges,can_operate').order('name');
   if(error){tb.innerHTML='<tbody><tr><td class="muted" style="padding:16px">No se pudo cargar. ¿Corriste las migraciones <code>ops_cleaners</code> / <code>property_ids</code>? ('+opsEsc(error.message)+')</td></tr></tbody>';return;}
   window._cleaners={}; for(const c of (data||[])) window._cleaners[c.id]=c;
   if(!(data||[]).length){tb.innerHTML='<tbody><tr><td class="muted" style="padding:16px">Aún no hay cleaners. Agrega uno arriba.</td></tr></tbody>';return;}
@@ -7910,11 +7910,12 @@ async function msgLoadCleaners(){
     '<td class="muted" style="font-size:12px">'+opsEsc(c.telegram_chat_id)+'</td>'+
     '<td style="text-align:center"><button class="btn ghost sm" onclick="msgCleanerProps(\''+c.id+'\')">'+(n?('🏠 '+n):'⚠️ 0')+' propiedad'+(n===1?'':'es')+'</button></td>'+
     '<td style="text-align:center"><label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer" title="Solo esta persona acepta los cargos en Host Co. Es exclusivo: activarlo aquí lo quita de los demás."><input type="checkbox" '+(c.accepts_charges?'checked':'')+' onchange="msgSetChargeManager(\''+c.id+'\',this)"> <span style="font-size:12px;font-weight:700;color:'+(c.accepts_charges?'#7c3aed':'#9ca3af')+'">'+(c.accepts_charges?'💳 Manager':'—')+'</span></label></td>'+
+    '<td style="text-align:center"><label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer" title="Operador: recibe los mensajes de huésped/emergencia y puede responderlos (como un manager, sin ser admin ni tocar cobros). Útil para cubrir vacaciones."><input type="checkbox" '+(c.can_operate?'checked':'')+' onchange="msgSetOperator(\''+c.id+'\',this)"> <span style="font-size:12px;font-weight:700;color:'+(c.can_operate?'#0e7c7b':'#9ca3af')+'">'+(c.can_operate?'🛎️ Operador':'—')+'</span></label></td>'+
     '<td style="text-align:center"><label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" '+(c.active?'checked':'')+' onchange="msgToggleCleaner(\''+c.id+'\',this)"> <span style="font-size:12px;font-weight:700;color:'+(c.active?'#166534':'#92400e')+'">'+(c.active?'Activo':'Inactivo')+'</span></label></td>'+
     '<td style="text-align:right"><button class="btn ghost sm" onclick="msgDeleteCleaner(\''+c.id+'\',\''+opsEsc(c.name).replace(/\x27/g,"")+'\')">Borrar</button></td>'+
     '</tr>';
   }).join('');
-  tb.innerHTML='<thead><tr><th>Nombre</th><th>Telegram ID</th><th style="text-align:center">Propiedades</th><th style="text-align:center" title="Manager de Host Co: quien acepta los cargos">Host Co 💳</th><th style="text-align:center">Estado</th><th></th></tr></thead><tbody>'+rows+'</tbody>';
+  tb.innerHTML='<thead><tr><th>Nombre</th><th>Telegram ID</th><th style="text-align:center">Propiedades</th><th style="text-align:center" title="Manager de Host Co: quien acepta los cargos">Host Co 💳</th><th style="text-align:center" title="Recibe y responde mensajes de huésped/emergencia">Operador 🛎️</th><th style="text-align:center">Estado</th><th></th></tr></thead><tbody>'+rows+'</tbody>';
 }
 let _clPropsId=null;
 async function msgCleanerProps(id){
