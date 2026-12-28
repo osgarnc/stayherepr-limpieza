@@ -1404,7 +1404,7 @@ async function renderMyEarlyLate(){
   el.innerHTML='<p class="muted" style="text-align:center;padding:20px">Cargando…</p>';
   const {data,error}=await sb.from('ops_upsell_events')
     .select('kind,property_name,guest_name,event_at,event_time_label,paid_at')
-    .in('kind',['early_checkin','late_checkout'])
+    .in('kind',['early_checkin','late_checkout','luggage_dropoff'])
     .not('paid_at','is',null).order('event_at',{ascending:true,nullsFirst:false});
   if(error){el.innerHTML='<p class="muted" style="text-align:center;padding:20px">No se pudo cargar (¿corriste el SQL <code>fase-cleaner-earlylate.sql</code>?).</p>';return;}
   // Solo presentes y futuros: oculta los cuya fecha de evento ya pasó (desde el inicio de hoy).
@@ -1414,7 +1414,7 @@ async function renderMyEarlyLate(){
   // normalmente ya ocurrió → se excluye (antes `!e.event_at` los dejaba pegados para siempre).
   const rowsData=(data||[]).filter(e=>e.event_at&&new Date(e.event_at)>=startToday);
   if(!rowsData.length){el.innerHTML='<p class="muted" style="text-align:center;padding:20px">No hay early/late próximos. Aparecerán aquí los presentes y futuros.</p>';return;}
-  const svc=k=>k==='early_checkin'?['🔑 Early check-in','#ede9fe','#5b21b6']:['🕗 Late check-out','#ede9fe','#5b21b6'];
+  const svc=k=>k==='early_checkin'?['🔑 Early check-in','#ede9fe','#5b21b6']:k==='luggage_dropoff'?['🧳 Dejar maletas','#fef3c7','#92400e']:['🕗 Late check-out','#ede9fe','#5b21b6'];
   const esc=x=>String(x==null?'':x).replace(/&/g,'&amp;').replace(/</g,'&lt;');
   const fmt=d=>{try{return new Date(d).toLocaleString('es-PR',{dateStyle:'medium',timeStyle:'short'});}catch(e){return d;}};
   el.innerHTML=rowsData.map(e=>{const c=svc(e.kind);const cuando=e.event_at?fmt(e.event_at):(e.event_time_label||'');
