@@ -1017,6 +1017,21 @@
         <div style="display:flex;justify-content:flex-end;margin-top:10px"><button class="btn" id="clrAddBtn" onclick="msgClRemAdd()">➕ Añadir recordatorio</button></div>
       </div>
       <div id="clrList"></div>
+
+      <div class="card" style="padding:12px;margin:16px 0 12px;border-top:2px solid var(--line);background:var(--bg2,#f7f8fa)">
+        <div style="font-weight:600;font-size:14px">📌 Recordatorio puntual al cleaner AM</div>
+        <p class="muted" style="font-size:13px;margin:4px 0 10px">Déjale una tarea de <b>una sola vez</b> al cleaner de una propiedad para una reserva o huésped específico. Se le envía a las <b>6am</b> del día que elijas (al cleaner asignado a esa propiedad; si no hay, te llega a ti).</p>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+          <div><label style="font-weight:600;font-size:13px">Propiedad</label><br><select id="clnProp" onchange="msgClNoteLoadResv()" style="padding:8px;border:1.5px solid var(--line);border-radius:8px;font-size:14px;min-width:200px"></select></div>
+          <div><label style="font-weight:600;font-size:13px">Reserva / huésped (opcional)</label><br><select id="clnResv" onchange="msgClNotePickResv()" style="padding:8px;border:1.5px solid var(--line);border-radius:8px;font-size:14px;min-width:230px"><option value="">— general (sin huésped) —</option></select></div>
+          <div><label style="font-weight:600;font-size:13px">Fecha (AM)</label><br><input id="clnDate" type="date" style="padding:8px;border:1.5px solid var(--line);border-radius:8px;font-size:14px"></div>
+        </div>
+        <div style="margin-top:10px"><label style="font-weight:600;font-size:13px">Recordatorio</label><br>
+          <textarea id="clnNote" placeholder="Ej: Dejar cuna armada en el cuarto · revisar que el A/C enfríe antes del check-in." style="width:100%;min-height:60px;padding:10px;border:1.5px solid var(--line);border-radius:10px;font-family:inherit;font-size:14px;margin-top:4px"></textarea></div>
+        <div style="display:flex;justify-content:flex-end;margin-top:10px"><button class="btn" id="clnAddBtn" onclick="msgClNoteAdd()">➕ Dejar recordatorio</button></div>
+        <div id="clnList" style="margin-top:12px"></div>
+      </div>
+
       <div class="card" style="padding:12px;margin:16px 0 12px;border-top:2px solid var(--line);background:var(--bg2,#f7f8fa)">
         <div style="font-weight:600;font-size:14px">🔋 Batería de cerraduras</div>
         <p class="muted" style="font-size:13px;margin:4px 0 10px">Cada mañana a las <b>6am</b>, si la batería de una cerradura baja del umbral, se le avisa a la <b>cleaner asignada</b> a esa propiedad (o a ti si no hay cleaner) para que la cambie y bote las viejas. No se repite por la misma cerradura en menos de 2 días.</p>
@@ -7559,6 +7574,17 @@ async function msgLoadCorrections(){
 }
 async function msgLoadClRem(){
   const box=document.getElementById('clrList');
+  // Recordatorio puntual: poblar propiedad, fecha por defecto (hoy AST) y listar pendientes.
+  try{
+    const cp=document.getElementById('clnProp');
+    if(cp){
+      const props=Object.entries(window._msgProps||{}).sort((a,b)=>String(a[1]).localeCompare(String(b[1])));
+      cp.innerHTML='<option value="">— elige propiedad —</option>'+props.map(p=>'<option value="'+opsEsc(p[0])+'">'+opsEsc(p[1])+'</option>').join('');
+    }
+    const cd=document.getElementById('clnDate');
+    if(cd&&!cd.value){ cd.value=new Date(Date.now()-4*3600*1000).toISOString().slice(0,10); }
+    msgClNoteList();
+  }catch(_e){}
   // Ajustes del aviso de batería (interruptor + umbral). Default: activado, 15%.
   try{
     const {data:bs}=await msgC().from('ops_app_settings').select('key,value').in('key',['lock_battery_alert_enabled','lock_battery_alert_pct']);
@@ -7626,6 +7652,73 @@ async function msgClRemDelete(id){
   const {error}=await msgC().from('ops_cleaner_reminders').delete().eq('id',id);
   if(error){toast('Error: '+error.message);return;}
   toast('Borrado');msgLoadClRem();
+}
+
+// ── Recordatorio PUNTUAL (one-off) al cleaner AM ──────────────────────────────
+// Al elegir propiedad, carga sus reservas próximas (BOOKED, check_out>=hoy) para elegir huésped.
+async function msgClNoteLoadResv(){
+  const pid=document.getElementById('clnProp').value||'';
+  const sel=document.getElementById('clnResv');
+  sel.innerHTML='<option value="">— general (sin huésped) —</option>';
+  if(!pid)return;
+  const today=new Date(Date.now()-4*3600*1000).toISOString().slice(0,10);
+  const {data,error}=await msgC().from('ops_reservations')
+    .select('lead_uid,guest_name,check_in,check_out,status').eq('property_id',pid)
+    .gte('check_out',today).order('check_in',{ascending:true}).limit(40);
+  if(error)return;
+  const rows=(data||[]).filter(r=>!String(r.status||'').toUpperCase().includes('CANCEL'));
+  for(const r of rows){
+    const o=document.createElement('option');
+    o.value=JSON.stringify({lead:r.lead_uid||'',guest:r.guest_name||'',ci:r.check_in||''});
+    o.textContent=(r.guest_name||'Huésped')+' · '+(r.check_in||'?')+'→'+(r.check_out||'?');
+    sel.appendChild(o);
+  }
+}
+// Al elegir una reserva, sugiere la fecha = check-in (el cleaner prepara esa mañana).
+function msgClNotePickResv(){
+  const v=document.getElementById('clnResv').value;
+  if(!v)return;
+  try{const o=JSON.parse(v);const cd=document.getElementById('clnDate');if(o.ci&&cd)cd.value=o.ci;}catch(_e){}
+}
+async function msgClNoteAdd(){
+  const pid=document.getElementById('clnProp').value||'';
+  const forDate=document.getElementById('clnDate').value||'';
+  const note=document.getElementById('clnNote').value.trim();
+  let lead=null,guest=null;
+  const rv=document.getElementById('clnResv').value;
+  if(rv){try{const o=JSON.parse(rv);lead=o.lead||null;guest=o.guest||null;}catch(_e){}}
+  if(!pid){toast('Elige la propiedad');return;}
+  if(!forDate){toast('Elige la fecha');return;}
+  if(!note){toast('Escribe el recordatorio');return;}
+  const btn=document.getElementById('clnAddBtn');btn.disabled=true;
+  const {error}=await msgC().from('ops_cleaner_notes').insert({property_id:pid,lead_uid:lead,guest_name:guest,note:note,for_date:forDate,status:'pending'});
+  btn.disabled=false;
+  if(error){toast('Error: '+error.message+' (¿corriste la migración ops_cleaner_notes?)');return;}
+  document.getElementById('clnNote').value='';document.getElementById('clnResv').value='';
+  toast('✅ Recordatorio dejado para el '+forDate);
+  msgClNoteList();
+}
+async function msgClNoteList(){
+  const box=document.getElementById('clnList');if(!box)return;
+  const {data,error}=await msgC().from('ops_cleaner_notes')
+    .select('id,property_id,guest_name,note,for_date,status,sent_at')
+    .eq('status','pending').order('for_date',{ascending:true}).limit(50);
+  if(error){box.innerHTML='<p class="muted" style="font-size:12px">No se pudo cargar ('+opsEsc(error.message)+').</p>';return;}
+  const rows=data||[];
+  if(!rows.length){box.innerHTML='<p class="muted" style="font-size:12px">Sin recordatorios puntuales pendientes.</p>';return;}
+  box.innerHTML='<div style="font-weight:600;font-size:12px;margin-bottom:6px;color:var(--muted,#667)">PENDIENTES</div>'+rows.map(r=>'<div class="card" style="padding:10px;margin-bottom:6px;display:flex;gap:10px;align-items:flex-start;justify-content:space-between">'+
+    '<div style="flex:1">'+
+      '<div style="font-size:13px"><b>📅 '+opsEsc(r.for_date)+'</b> · 🏠 '+opsEsc((window._msgProps||{})[r.property_id]||'Propiedad')+(r.guest_name?' · 👤 '+opsEsc(r.guest_name):'')+'</div>'+
+      '<div class="muted" style="font-size:13px;margin-top:2px;white-space:pre-wrap">'+opsEsc(r.note||'')+'</div>'+
+    '</div>'+
+    '<button class="btn ghost sm" onclick="msgClNoteDelete(\''+r.id+'\')">🗑️</button>'+
+  '</div>').join('');
+}
+async function msgClNoteDelete(id){
+  if(!confirm('¿Borrar este recordatorio puntual?'))return;
+  const {error}=await msgC().from('ops_cleaner_notes').delete().eq('id',id);
+  if(error){toast('Error: '+error.message);return;}
+  toast('Borrado');msgClNoteList();
 }
 function msgBcastInit(){
   const u=document.getElementById('bcastUntil');
