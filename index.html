@@ -7967,6 +7967,15 @@ async function msgToggleCleaner(id,el){
 }
 // Manager de Host Co (accepts_charges): quien ACEPTA los cargos. Es exclusivo — activar a uno
 // apaga a los demás. Si se apaga sin activar otro, nadie recibe las tarjetas de aceptar cargo.
+async function msgSetOperator(id,el){
+  // Operador (Telegram): NO exclusivo. Recibe y responde los mensajes de huésped/emergencia en el bot
+  // (como un manager, sin ser admin ni tocar cobros). Para cubrir horas fuera de servicio.
+  const on=el.checked;
+  const {error}=await msgC().from('ops_cleaners').update({can_operate:on}).eq('id',id);
+  if(error){ toast('Operador: '+error.message); el.checked=!on; return; }
+  toast(on?'🛎️ Ahora recibe y responde mensajes en Telegram':'Operador desactivado');
+  msgLoadCleaners();
+}
 async function msgSetChargeManager(id,el){
   const on=el.checked;
   if(on){
