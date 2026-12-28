@@ -932,7 +932,7 @@
       <button id="msgTabLog" onclick="msgTab('log')">Historial</button>
       <button id="msgTabCats" onclick="msgTab('cats')">⚙️ Auto-envío</button>
       <button id="msgTabCorr" onclick="msgTab('corr')">📝 Correcciones</button>
-      <button id="msgTabCleaners" onclick="msgTab('cleaners')">🧹 Cleaners</button>
+      <button id="msgTabCleaners" onclick="msgTab('cleaners')">👥 Equipo</button>
       <button id="msgTabClRem" onclick="msgTab('clrem')">⏰ Recordatorios</button>
       <button id="msgTabUpsell" onclick="msgTab('upsell')">💰 Early/Late</button>
       <button id="msgTabEmergency" onclick="msgTab('emergency')">🚨 Emergencia</button>
@@ -953,7 +953,13 @@
       <div style="overflow:auto"><table id="msgCorrTable"></table></div>
     </div>
     <div id="msgViewCleaners" class="card hide" style="padding:14px">
-      <p class="muted" style="font-size:13px;margin-top:0">Cleaners que reciben las solicitudes de <b>late check-out / early check-in</b> por Telegram para aprobar. Solo se les envía a los que estén <b>Activos</b>. <br>Para el <b>Telegram ID</b>: el cleaner le escribe cualquier mensaje al bot y este le responde su ID; pégalo aquí.<br><b>Rol</b>: <b>Cleaner</b> (solo recibe tareas/aprobaciones) u <b>Operador</b> (además recibe y responde los mensajes de huésped/emergencia en Telegram, para cubrir horas fuera de servicio). Los roles del <b>website</b> (Dueño y Manager) se asignan en la pestaña <b>Usuarios</b>, porque necesitan una cuenta de login.<br><b>💳 Cobros</b>: marca a la única persona que <b>acepta los cargos</b> y recibe el <b>digest de las 6am</b> (Ingrid). La aprobación del servicio la da cualquier cleaner asignado, pero la tarjeta de aceptar el cargo va solo a esa persona.</p>
+      <p class="muted" style="font-size:13px;margin-top:0">Todo el equipo en un solo lugar. Elige el <b>Rol</b> de cada persona:<br>
+      • <b>👑 Dueño</b> — todo.<br>
+      • <b>🧰 Manager</b> — todo el website (automatización + contabilidad + mensajes); no puede tocar al Dueño. <i>(necesita cuenta de login)</i><br>
+      • <b>🛎️ Operador</b> — recibe y responde los mensajes de huésped/emergencia en Telegram (para cubrir horas fuera de servicio). <i>(necesita Telegram ID)</i><br>
+      • <b>🧹 Cleaner</b> — solo recibe tareas y aprobaciones de late/early por Telegram.<br>
+      <b>Telegram ID</b>: la persona le escribe cualquier mensaje al bot y este le responde su ID; pégalo al agregarla.
+      <b>💳 Cobros</b>: la única persona que acepta los cargos y recibe el digest de las 6am (Ingrid).</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 14px">
         <input id="clName" placeholder="Nombre" style="flex:1;min-width:120px;padding:8px;border:1.5px solid var(--line);border-radius:8px">
         <input id="clChat" placeholder="Telegram ID (ej. 8572998489)" style="flex:1;min-width:150px;padding:8px;border:1.5px solid var(--line);border-radius:8px">
@@ -7905,28 +7911,52 @@ async function msgUpsellSendLink(lead,kind,name){
   if(error||!data||!data.ok){toast('Error: '+((data&&data.error)||(error&&error.message)||'falló'));return;}
   toast('⏳ Enlace de '+label+' en cola (2 min).'+(data.routedToCleaner?' Le pedí aprobación a la cleaner.':'')+' Revisa tu Telegram.');
 }
+// ── EQUIPO: UNA sola tabla con TODA la gente y UN menú de Rol (Dueño/Manager/Operador/Cleaner).
+// Une logins del website (profiles) + gente de Telegram (ops_cleaners), vinculados por staff_id.
 async function msgLoadCleaners(){
   const tb=document.getElementById('msgCleanersTable');
-  const {data,error}=await msgC().from('ops_cleaners').select('id,name,telegram_chat_id,phone,active,property_ids,accepts_charges,can_operate').order('name');
-  if(error){tb.innerHTML='<tbody><tr><td class="muted" style="padding:16px">No se pudo cargar. ¿Corriste las migraciones <code>ops_cleaners</code> / <code>property_ids</code>? ('+opsEsc(error.message)+')</td></tr></tbody>';return;}
-  window._cleaners={}; for(const c of (data||[])) window._cleaners[c.id]=c;
-  if(!(data||[]).length){tb.innerHTML='<tbody><tr><td class="muted" style="padding:16px">Aún no hay cleaners. Agrega uno arriba.</td></tr></tbody>';return;}
-  const rows=data.map(c=>{
-    const n=(c.property_ids||[]).length;
-    return '<tr>'+
-    '<td>'+opsEsc(c.name)+'</td>'+
-    '<td class="muted" style="font-size:12px">'+opsEsc(c.telegram_chat_id)+'</td>'+
-    '<td style="text-align:center"><button class="btn ghost sm" onclick="msgCleanerProps(\''+c.id+'\')">'+(n?('🏠 '+n):'⚠️ 0')+' propiedad'+(n===1?'':'es')+'</button></td>'+
-    '<td style="text-align:center"><label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer" title="Única persona que acepta los cargos y recibe el digest de las 6am. Es exclusivo: activarlo aquí lo quita de los demás."><input type="checkbox" '+(c.accepts_charges?'checked':'')+' onchange="msgSetChargeManager(\''+c.id+'\',this)"> <span style="font-size:12px;font-weight:700;color:'+(c.accepts_charges?'#7c3aed':'#9ca3af')+'">'+(c.accepts_charges?'💳 Cobros':'—')+'</span></label></td>'+
-    '<td style="text-align:center"><select onchange="msgSetRole(\''+c.id+'\',this.value)" title="Cleaner: solo recibe tareas y aprobaciones. Operador: además recibe y responde los mensajes de huésped/emergencia en Telegram (para cubrir horas fuera de servicio)." style="padding:6px 8px;border:1.5px solid var(--line);border-radius:8px;font-weight:700;font-size:12px;color:'+(c.can_operate?'#0e7c7b':'#475569')+'">'+
-      '<option value="cleaner" '+(!c.can_operate?'selected':'')+'>🧹 Cleaner</option>'+
-      '<option value="operador" '+(c.can_operate?'selected':'')+'>🛎️ Operador</option>'+
-    '</select></td>'+
-    '<td style="text-align:center"><label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" '+(c.active?'checked':'')+' onchange="msgToggleCleaner(\''+c.id+'\',this)"> <span style="font-size:12px;font-weight:700;color:'+(c.active?'#166534':'#92400e')+'">'+(c.active?'Activo':'Inactivo')+'</span></label></td>'+
-    '<td style="text-align:right"><button class="btn ghost sm" onclick="msgDeleteCleaner(\''+c.id+'\',\''+opsEsc(c.name).replace(/\x27/g,"")+'\')">Borrar</button></td>'+
-    '</tr>';
+  const [cl,pr]=await Promise.all([
+    msgC().from('ops_cleaners').select('id,name,telegram_chat_id,phone,active,property_ids,accepts_charges,can_operate').order('name'),
+    msgC().from('profiles').select('id,display_name,role,active,staff_id')
+  ]);
+  if(cl.error){tb.innerHTML='<tbody><tr><td class="muted" style="padding:16px">No se pudo cargar. ('+opsEsc(cl.error.message)+')</td></tr></tbody>';return;}
+  const cleaners=cl.data||[], profiles=(pr&&pr.data)||[];
+  window._cleaners={}; for(const c of cleaners) window._cleaners[c.id]=c;
+  const profByStaff={}; profiles.forEach(p=>{ if(p.staff_id) profByStaff[p.staff_id]=p; });
+  const usedProf=new Set();
+  const people=[];
+  // 1) Gente de Telegram (con su login vinculado, si lo tiene)
+  cleaners.forEach(c=>{ const p=profByStaff[c.id]||null; if(p) usedProf.add(p.id);
+    people.push({name:c.name, cleanerId:c.id, profileId:p?p.id:null, email:p?p.display_name:null, tg:c.telegram_chat_id,
+      props:(c.property_ids||[]).length, accepts:c.accepts_charges, canOp:c.can_operate, active:c.active, profRole:p?p.role:null}); });
+  // 2) Logins sin fila de Telegram (p.ej. los dueños)
+  profiles.forEach(p=>{ if(usedProf.has(p.id))return; if(p.staff_id && window._cleaners[p.staff_id])return;
+    people.push({name:p.display_name||'(sin nombre)', cleanerId:null, profileId:p.id, email:p.display_name, tg:null,
+      props:null, accepts:false, canOp:false, active:p.active, profRole:p.role}); });
+  window._team=people;
+  const viewerIsOwner=session&&session.role==='owner';
+  const roleOf=x=> x.profRole==='owner'?'owner' : x.profRole==='admin'?'manager' : (x.canOp?'operador':'cleaner');
+  const ROPT=[['owner','👑 Dueño'],['manager','🧰 Manager'],['operador','🛎️ Operador'],['cleaner','🧹 Cleaner']];
+  const rows=people.map((x,idx)=>{
+    const cur=roleOf(x); const rowIsOwner=cur==='owner'; const locked=!viewerIsOwner&&rowIsOwner;
+    const opts=ROPT.filter(o=> o[0]!=='owner' || viewerIsOwner || rowIsOwner)
+      .map(o=>'<option value="'+o[0]+'" '+(cur===o[0]?'selected':'')+'>'+o[1]+'</option>').join('');
+    const acc=(x.email?('📧 '+opsEsc(x.email)):'')+(x.email&&x.tg?'<br>':'')+(x.tg?('📱 '+opsEsc(x.tg)):'');
+    const propCell=x.cleanerId?('<button class="btn ghost sm" onclick="msgCleanerProps(\''+x.cleanerId+'\')">'+(x.props?('🏠 '+x.props):'⚠️ 0')+'</button>'):'<span class="muted">—</span>';
+    const cobros=x.cleanerId?('<label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer" title="Única persona que acepta los cargos y recibe el digest de las 6am (exclusivo)."><input type="checkbox" '+(x.accepts?'checked':'')+' onchange="msgSetChargeManager(\''+x.cleanerId+'\',this)"> <span style="font-size:12px;font-weight:700;color:'+(x.accepts?'#7c3aed':'#9ca3af')+'">'+(x.accepts?'💳':'—')+'</span></label>'):'<span class="muted">—</span>';
+    const estado=x.cleanerId?('<label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" '+(x.active?'checked':'')+' onchange="msgToggleCleaner(\''+x.cleanerId+'\',this)"> <span style="font-size:12px;font-weight:700;color:'+(x.active?'#166534':'#92400e')+'">'+(x.active?'Activo':'Inactivo')+'</span></label>'):(x.active?'<span class="pill approved">Activo</span>':'<span class="pill rejected">Inactivo</span>');
+    const del=x.cleanerId?('<button class="btn ghost sm" onclick="msgDeleteCleaner(\''+x.cleanerId+'\',\''+opsEsc(x.name).replace(/\x27/g,"")+'\')">Borrar</button>'):'<span class="muted" style="font-size:12px">—</span>';
+    return '<tr'+(locked?' style="opacity:.6"':'')+'>'+
+      '<td><b>'+opsEsc(x.name)+'</b>'+(rowIsOwner?' 👑':'')+'</td>'+
+      '<td class="muted" style="font-size:12px">'+(acc||'—')+'</td>'+
+      '<td style="text-align:center"><select onchange="msgSetTeamRole('+idx+',this.value)" '+(locked?'disabled':'')+' style="padding:6px 8px;border:1.5px solid var(--line);border-radius:8px;font-weight:700;font-size:12px">'+opts+'</select></td>'+
+      '<td style="text-align:center">'+propCell+'</td>'+
+      '<td style="text-align:center">'+cobros+'</td>'+
+      '<td style="text-align:center">'+estado+'</td>'+
+      '<td style="text-align:right">'+del+'</td>'+
+      '</tr>';
   }).join('');
-  tb.innerHTML='<thead><tr><th>Nombre</th><th>Telegram ID</th><th style="text-align:center">Propiedades</th><th style="text-align:center" title="Quien acepta los cargos y recibe el digest de las 6am">💳 Cobros</th><th style="text-align:center" title="Cleaner (solo tareas) u Operador (atiende huéspedes en Telegram)">Rol</th><th style="text-align:center">Estado</th><th></th></tr></thead><tbody>'+rows+'</tbody>';
+  tb.innerHTML='<thead><tr><th>Nombre</th><th>Acceso</th><th style="text-align:center">Rol</th><th style="text-align:center">Propiedades</th><th style="text-align:center" title="Acepta cargos + digest 6am">💳 Cobros</th><th style="text-align:center">Estado</th><th></th></tr></thead><tbody>'+rows+'</tbody>';
 }
 let _clPropsId=null;
 async function msgCleanerProps(id){
@@ -7978,13 +8008,25 @@ async function msgToggleCleaner(id,el){
 }
 // Cobros (accepts_charges): quien ACEPTA los cargos y recibe el digest de las 6am. Es exclusivo —
 // activar a uno apaga a los demás. Si se apaga sin activar otro, nadie recibe las tarjetas de cargo.
-async function msgSetRole(id,val){
-  // Rol de la gente de Telegram: Cleaner (solo tareas) u Operador (atiende huéspedes). NO exclusivo.
-  // Dueño/Manager son roles del WEBSITE y se asignan en la pestaña Usuarios (necesitan login).
-  const op=val==='operador';
-  const {error}=await msgC().from('ops_cleaners').update({can_operate:op}).eq('id',id);
-  if(error){ toast('Rol: '+error.message); msgLoadCleaners(); return; }
-  toast(op?'🛎️ Operador: ahora recibe y responde mensajes en Telegram':'🧹 Cleaner: solo tareas y aprobaciones');
+async function msgSetTeamRole(idx,val){
+  // UN solo selector para los 4 roles. Enruta al sistema correcto:
+  //  Dueño/Manager = website (profiles.role) → necesita cuenta de login.
+  //  Operador/Cleaner = Telegram (ops_cleaners.can_operate) → necesita Telegram ID.
+  const x=(window._team||[])[idx]; if(!x){ msgLoadCleaners(); return; }
+  if(val==='owner'||val==='manager'){
+    if(!x.profileId){ toast('Para Dueño/Manager la persona necesita una cuenta de login: que la cree en la pantalla de acceso y vuelve a elegir el rol.'); msgLoadCleaners(); return; }
+    const {error}=await msgC().from('profiles').update({role:val==='owner'?'owner':'admin'}).eq('id',x.profileId);
+    if(error){ toast('Rol: '+error.message); msgLoadCleaners(); return; }
+    toast(val==='owner'?'👑 Ahora es Dueño':'🧰 Ahora es Manager (website completo)');
+  }else{ // operador / cleaner
+    if(!x.cleanerId){ toast('Para Operador/Cleaner la persona necesita estar en Telegram: agrégala abajo con su Telegram ID.'); msgLoadCleaners(); return; }
+    const op=val==='operador';
+    const {error}=await msgC().from('ops_cleaners').update({can_operate:op}).eq('id',x.cleanerId);
+    if(error){ toast('Rol: '+error.message); msgLoadCleaners(); return; }
+    // Si tenía rol de website Manager, al pasar a Operador/Cleaner lo baja a cleaner (no deja acceso web colgando).
+    if(x.profileId && x.profRole==='admin'){ await msgC().from('profiles').update({role:'cleaner'}).eq('id',x.profileId); }
+    toast(op?'🛎️ Ahora es Operador (atiende huéspedes en Telegram)':'🧹 Ahora es Cleaner (solo tareas)');
+  }
   msgLoadCleaners();
 }
 async function msgSetChargeManager(id,el){
