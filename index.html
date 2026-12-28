@@ -711,7 +711,7 @@
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:0 14px">
         <div class="field"><label>Contraseña temporal</label><input id="nuPass" placeholder="contraseña"></div>
-        <div class="field"><label>Rol</label><select id="nuRole"><option value="cleaner">Personal (limpieza)</option><option value="admin">Administradora</option><option value="owner">Dueño</option></select></div>
+        <div class="field"><label>Rol</label><select id="nuRole"><option value="cleaner">Cleaner (limpieza)</option><option value="admin">Manager</option><option value="owner">Dueño</option></select></div>
       </div>
       <div class="field" id="nuLinkWrap"><label>Vincular a perfil de personal</label><select id="nuLink"></select></div>
       <button class="btn" onclick="createUser()">Crear usuario</button>
@@ -1101,13 +1101,14 @@ let trash=[];          // envíos borrados (papelera, borrado suave)
 let reports=[];        // reportes diarios
 let currentStaff=null; // professional_id activo
 let session=null;      // usuario logueado
-const ROLE_LABEL={owner:'Dueño',admin:'Administradora',cleaner:'Personal'};
+const ROLE_LABEL={owner:'Dueño',admin:'Manager',cleaner:'Cleaner'};
 function can(what){
   if(!session)return false;
   const r=session.role;
   switch(what){
     case 'office': return r==='owner'||r==='admin';
-    case 'users': return r==='owner';
+    case 'users': return r==='owner'||r==='admin';
+    case 'owner_only': return r==='owner';
     case 'settings': case 'rates': case 'approve': case 'invoices': case 'data': case 'damage':
       return r==='owner'||r==='admin';
     case 'submit': return true; // everyone can submit their own
@@ -1326,10 +1327,10 @@ function applySession(){
   document.getElementById('mCleaner').style.display=isCleaner?'none':'';
   document.getElementById('modeSwitch').style.display=isCleaner?'none':'flex';
   document.getElementById('tUsers').style.display=can('users')?'':'none';
-  document.getElementById('tOperaciones').style.display=(session.role==='owner')?'':'none';
-  document.getElementById('tMensajes').style.display=(session.role==='owner')?'':'none';
-  document.getElementById('tLlamadas').style.display=(session.role==='owner')?'':'none';
-  document.getElementById('segNueva').style.display=(session.role==='owner')?'':'none';
+  document.getElementById('tOperaciones').style.display=can('office')?'':'none';
+  document.getElementById('tMensajes').style.display=can('office')?'':'none';
+  document.getElementById('tLlamadas').style.display=can('office')?'':'none';
+  document.getElementById('segNueva').style.display=can('office')?'':'none';
   const mtRec=document.getElementById('mtRec');if(mtRec)mtRec.style.display=session.canReconcile?'':'none';
   currentStaff=session.staffId;
   document.getElementById('cleanerName').textContent=session.name;
@@ -7118,23 +7119,31 @@ function setProf(id,k,v){const p=staff.find(s=>s.id===id);if(!p)return;p[k]=v;
     const {error}=await sb.from('professionals').update({[col]:v}).eq('id',id);if(error)console.error(error);
   },700);}
 
-/* ---------- USERS (owner only) ---------- */
+/* ---------- USERS (Dueño y Manager) ----------
+   Un Manager puede gestionar usuarios NO-dueño, pero NO puede tocar ni ascender al Dueño
+   (bloqueado también por RLS en la BD). */
 function renderUsers(){
   if(!can('users'))return;
+  const viewerIsOwner=session&&session.role==='owner';
+  const roleOpts=viewerIsOwner?['owner','admin','cleaner']:['admin','cleaner'];
   const rows=users.map((u,idx)=>{
     const isSelf=session&&u.user===session.user;
-    return '<tr>'+
-      '<td><b>'+u.name+'</b></td>'+
+    const rowIsOwner=u.role==='owner';
+    const locked=!viewerIsOwner&&rowIsOwner; // un Manager no puede tocar al Dueño
+    // Si el que mira es Manager, nunca ofrecemos 'owner'; si la fila ES dueño, la mostramos pero bloqueada.
+    const opts=(rowIsOwner?['owner',...roleOpts.filter(r=>r!=='owner')]:roleOpts);
+    return '<tr'+(locked?' style="opacity:.6"':'')+'>'+
+      '<td><b>'+u.name+'</b>'+(rowIsOwner?' 👑':'')+'</td>'+
       '<td><code style="font-family:monospace">'+u.user+'</code></td>'+
-      '<td><select onchange="changeRole('+idx+',this.value)" '+(isSelf?'disabled':'')+' style="padding:6px 8px;border:1.5px solid var(--line);border-radius:8px">'+
-        ['owner','admin','cleaner'].map(r=>'<option value="'+r+'" '+(u.role===r?'selected':'')+'>'+ROLE_LABEL[r]+'</option>').join('')+'</select></td>'+
-      '<td><select onchange="linkStaff('+idx+',this.value)" style="padding:6px 8px;border:1.5px solid var(--line);border-radius:8px"><option value="">— ninguno —</option>'+
+      '<td><select onchange="changeRole('+idx+',this.value)" '+((isSelf||locked)?'disabled':'')+' style="padding:6px 8px;border:1.5px solid var(--line);border-radius:8px">'+
+        opts.map(r=>'<option value="'+r+'" '+(u.role===r?'selected':'')+'>'+ROLE_LABEL[r]+'</option>').join('')+'</select></td>'+
+      '<td><select onchange="linkStaff('+idx+',this.value)" '+(locked?'disabled':'')+' style="padding:6px 8px;border:1.5px solid var(--line);border-radius:8px"><option value="">— ninguno —</option>'+
         staff.map(s=>'<option value="'+s.id+'" '+(u.staffId===s.id?'selected':'')+'>'+s.name+'</option>').join('')+'</select></td>'+
       '<td>'+(u.active?'<span class="pill approved">Activo</span>':'<span class="pill rejected">Inactivo</span>')+'</td>'+
-      '<td style="text-align:center"><input type="checkbox" '+(u.canReconcile?'checked':'')+' onchange="setReconcile('+idx+',this.checked)" title="Acceso a Reconciliación (dueños, gastos, reporte de fin de mes)"></td>'+
+      '<td style="text-align:center"><input type="checkbox" '+(u.canReconcile?'checked':'')+' '+(locked?'disabled':'')+' onchange="setReconcile('+idx+',this.checked)" title="Acceso a Reconciliación (dueños, gastos, reporte de fin de mes)"></td>'+
       '<td style="white-space:nowrap">'+
-        (isSelf?'':'<button class="btn sm '+(u.active?'dgr':'ok')+'" onclick="toggleActive('+idx+')">'+(u.active?'Desactivar':'Activar')+'</button> ')+
-        (isSelf?'<span class="muted" style="font-size:12px">tu cuenta</span>':'<button class="btn sm dgr" onclick="deleteUserAccount(\''+u.id+'\')">Eliminar</button>')+
+        ((isSelf||locked)?'':'<button class="btn sm '+(u.active?'dgr':'ok')+'" onclick="toggleActive('+idx+')">'+(u.active?'Desactivar':'Activar')+'</button> ')+
+        (isSelf?'<span class="muted" style="font-size:12px">tu cuenta</span>':(locked?'<span class="muted" style="font-size:12px">Dueño</span>':'<button class="btn sm dgr" onclick="deleteUserAccount(\''+u.id+'\')">Eliminar</button>'))+
       '</td></tr>';
   }).join('');
   document.getElementById('usersTable').innerHTML=
