@@ -352,7 +352,6 @@
   <div id="tabTienda" class="card hide" style="padding:18px">
     <div class="sectitle"><h2>🛒 Tienda — precios de servicios</h2><span style="display:flex;gap:8px"><button class="btn ghost sm" onclick="tiendaTestOpen()">🧪 Probar pago</button><button class="btn ghost sm" onclick="tiendaExtTestOpen()">🏨 Probar extensión</button></span></div>
     <p class="muted" style="font-size:13.5px;margin-top:-4px">Precio de cada servicio <b>por propiedad</b>, en dólares. El huésped paga en una página propia con Stripe (retención; se cobra solo cuando el cleaner aprueba). Deja un campo <b>vacío</b> si esa propiedad no ofrece ese servicio.</p>
-    <div class="note" style="margin:10px 0;border-color:#f59e0b;background:#fffbeb">⚠️ <b>Columna "Checkout":</b> pon una propiedad en <b>Propio</b> (Stripe) solo cuando estés en <b>producción</b> — llaves reales de Stripe y política de la plataforma confirmada. Con llaves de prueba, mantenla en <b>Host Co</b> para no afectar a huéspedes reales.</div>
     <div style="overflow:auto"><table id="tiendaTable"><tbody><tr><td class="muted" style="padding:16px">Toca esta pestaña para cargar.</td></tr></tbody></table></div>
   </div>
   <!-- 🏪 Convenience Store: catálogo del minibar por propiedad (ops_store_config / _shelves / _products) -->
@@ -954,7 +953,7 @@
       <div style="overflow:auto"><table id="msgCorrTable"></table></div>
     </div>
     <div id="msgViewCleaners" class="card hide" style="padding:14px">
-      <p class="muted" style="font-size:13px;margin-top:0">Cleaners que reciben las solicitudes de <b>late check-out / early check-in</b> por Telegram para aprobar. Solo se les envía a los que estén <b>Activos</b>. <br>Para el <b>Telegram ID</b>: el cleaner le escribe cualquier mensaje al bot y este le responde su ID; pégalo aquí.<br><b>Host Co 💳</b>: marca a la única persona que <b>acepta los cargos</b> en Host Co (Ingrid). La aprobación del servicio la da cualquier cleaner asignado, pero la tarjeta de aceptar el cargo va solo al Manager.</p>
+      <p class="muted" style="font-size:13px;margin-top:0">Cleaners que reciben las solicitudes de <b>late check-out / early check-in</b> por Telegram para aprobar. Solo se les envía a los que estén <b>Activos</b>. <br>Para el <b>Telegram ID</b>: el cleaner le escribe cualquier mensaje al bot y este le responde su ID; pégalo aquí.<br><b>💳 Cobros</b>: marca a la única persona que <b>acepta los cargos</b> y recibe el <b>digest de las 6am</b> (Ingrid). La aprobación del servicio la da cualquier cleaner asignado, pero la tarjeta de aceptar el cargo va solo a esa persona.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 14px">
         <input id="clName" placeholder="Nombre" style="flex:1;min-width:120px;padding:8px;border:1.5px solid var(--line);border-radius:8px">
         <input id="clChat" placeholder="Telegram ID (ej. 8572998489)" style="flex:1;min-width:150px;padding:8px;border:1.5px solid var(--line);border-radius:8px">
@@ -7826,7 +7825,7 @@ async function msgLoadUpsell(){
     return {lead:w.lead_uid,guest:w.guest_name||r.guest_name||'—',prop:(window._msgProps||{})[w.property_id]||r.property_name||e.property_name||'—',
       ci:r.check_in,co:r.check_out,kind:w.kind,time:w.requested_time||e.event_time_label||null,appr:!!w.cleaner_approved,paid:paid,open:!w.resolved_at,reason:w.resolved_reason,paid_at:e.paid_at||null};
   });
-  // Pagos directos (Host Co) sin watch → añadir para no perder el historial.
+  // Pagos directos sin watch → añadir para no perder el historial.
   (ev.data||[]).forEach(e=>{ if(e.kind!=='early_checkin'&&e.kind!=='late_checkout') return; if(!(wt.data||[]).some(w=>w.lead_uid===e.lead_uid&&w.kind===e.kind)){ const r=resvBy[e.lead_uid]||{};
     rows.push({lead:e.lead_uid,guest:e.guest_name||r.guest_name||'—',prop:e.property_name||r.property_name||'—',ci:r.check_in,co:r.check_out,kind:e.kind,time:e.event_time_label,appr:!!e.approved_by_name,paid:true,open:false,reason:'paid',paid_at:e.paid_at}); }});
   // Solo estadías VIGENTES/futuras (check-out hoy o después). Las estadías ya completadas NO se
@@ -7909,13 +7908,13 @@ async function msgLoadCleaners(){
     '<td>'+opsEsc(c.name)+'</td>'+
     '<td class="muted" style="font-size:12px">'+opsEsc(c.telegram_chat_id)+'</td>'+
     '<td style="text-align:center"><button class="btn ghost sm" onclick="msgCleanerProps(\''+c.id+'\')">'+(n?('🏠 '+n):'⚠️ 0')+' propiedad'+(n===1?'':'es')+'</button></td>'+
-    '<td style="text-align:center"><label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer" title="Solo esta persona acepta los cargos en Host Co. Es exclusivo: activarlo aquí lo quita de los demás."><input type="checkbox" '+(c.accepts_charges?'checked':'')+' onchange="msgSetChargeManager(\''+c.id+'\',this)"> <span style="font-size:12px;font-weight:700;color:'+(c.accepts_charges?'#7c3aed':'#9ca3af')+'">'+(c.accepts_charges?'💳 Manager':'—')+'</span></label></td>'+
+    '<td style="text-align:center"><label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer" title="Única persona que acepta los cargos y recibe el digest de las 6am. Es exclusivo: activarlo aquí lo quita de los demás."><input type="checkbox" '+(c.accepts_charges?'checked':'')+' onchange="msgSetChargeManager(\''+c.id+'\',this)"> <span style="font-size:12px;font-weight:700;color:'+(c.accepts_charges?'#7c3aed':'#9ca3af')+'">'+(c.accepts_charges?'💳 Cobros':'—')+'</span></label></td>'+
     '<td style="text-align:center"><label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer" title="Operador: recibe los mensajes de huésped/emergencia y puede responderlos (como un manager, sin ser admin ni tocar cobros). Útil para cubrir vacaciones."><input type="checkbox" '+(c.can_operate?'checked':'')+' onchange="msgSetOperator(\''+c.id+'\',this)"> <span style="font-size:12px;font-weight:700;color:'+(c.can_operate?'#0e7c7b':'#9ca3af')+'">'+(c.can_operate?'🛎️ Operador':'—')+'</span></label></td>'+
     '<td style="text-align:center"><label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" '+(c.active?'checked':'')+' onchange="msgToggleCleaner(\''+c.id+'\',this)"> <span style="font-size:12px;font-weight:700;color:'+(c.active?'#166534':'#92400e')+'">'+(c.active?'Activo':'Inactivo')+'</span></label></td>'+
     '<td style="text-align:right"><button class="btn ghost sm" onclick="msgDeleteCleaner(\''+c.id+'\',\''+opsEsc(c.name).replace(/\x27/g,"")+'\')">Borrar</button></td>'+
     '</tr>';
   }).join('');
-  tb.innerHTML='<thead><tr><th>Nombre</th><th>Telegram ID</th><th style="text-align:center">Propiedades</th><th style="text-align:center" title="Manager de Host Co: quien acepta los cargos">Host Co 💳</th><th style="text-align:center" title="Recibe y responde mensajes de huésped/emergencia">Operador 🛎️</th><th style="text-align:center">Estado</th><th></th></tr></thead><tbody>'+rows+'</tbody>';
+  tb.innerHTML='<thead><tr><th>Nombre</th><th>Telegram ID</th><th style="text-align:center">Propiedades</th><th style="text-align:center" title="Quien acepta los cargos y recibe el digest de las 6am">💳 Cobros</th><th style="text-align:center" title="Recibe y responde mensajes de huésped/emergencia">Operador 🛎️</th><th style="text-align:center">Estado</th><th></th></tr></thead><tbody>'+rows+'</tbody>';
 }
 let _clPropsId=null;
 async function msgCleanerProps(id){
@@ -7965,8 +7964,8 @@ async function msgToggleCleaner(id,el){
   if(error){ toast('Cleaners: '+error.message); el.checked=!active; return; }
   toast(active?'✅ Activo':'Inactivo'); msgLoadCleaners();
 }
-// Manager de Host Co (accepts_charges): quien ACEPTA los cargos. Es exclusivo — activar a uno
-// apaga a los demás. Si se apaga sin activar otro, nadie recibe las tarjetas de aceptar cargo.
+// Cobros (accepts_charges): quien ACEPTA los cargos y recibe el digest de las 6am. Es exclusivo —
+// activar a uno apaga a los demás. Si se apaga sin activar otro, nadie recibe las tarjetas de cargo.
 async function msgSetOperator(id,el){
   // Operador (Telegram): NO exclusivo. Recibe y responde los mensajes de huésped/emergencia en el bot
   // (como un manager, sin ser admin ni tocar cobros). Para cubrir horas fuera de servicio.
@@ -7980,14 +7979,14 @@ async function msgSetChargeManager(id,el){
   const on=el.checked;
   if(on){
     const {error:e1}=await msgC().from('ops_cleaners').update({accepts_charges:false}).neq('id',id);
-    if(e1){ toast('Host Co: '+e1.message); el.checked=false; return; }
+    if(e1){ toast('Cobros: '+e1.message); el.checked=false; return; }
     const {error:e2}=await msgC().from('ops_cleaners').update({accepts_charges:true}).eq('id',id);
-    if(e2){ toast('Host Co: '+e2.message); el.checked=false; return; }
-    toast('💳 Manager de Host Co actualizado');
+    if(e2){ toast('Cobros: '+e2.message); el.checked=false; return; }
+    toast('💳 Encargada de cobros actualizada');
   }else{
     const {error}=await msgC().from('ops_cleaners').update({accepts_charges:false}).eq('id',id);
-    if(error){ toast('Host Co: '+error.message); el.checked=true; return; }
-    toast('⚠️ Sin manager de Host Co — nadie recibirá las tarjetas de aceptar cargo');
+    if(error){ toast('Cobros: '+error.message); el.checked=true; return; }
+    toast('⚠️ Sin encargada de cobros — nadie recibirá las tarjetas de aceptar cargo');
   }
   msgLoadCleaners();
 }
@@ -9418,13 +9417,9 @@ async function tiendaInit(){
       'style="width:64px;padding:7px 6px;border:1.5px solid var(--line);border-radius:8px;text-align:right;margin-left:2px'+(auto?';background:#f1f5f9;color:#64748b':'')+'" '+
       'onchange="tiendaSaveExtra(\''+p.id+'\',this)"></td>';
     const eg=feeCell(p.id,'extra_guest'); const pf=feeCell(p.id,'pet_fee'); const lug=feeCell(p.id,'luggage_dropoff');
-    const on=p.use_own_checkout===true;
-    const tog='<td style="text-align:center"><label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer" title="Propio = cobra con Stripe en página propia. Host Co = tienda Host Co.">'+
-      '<input type="checkbox" '+(on?'checked':'')+' onchange="tiendaToggleOwn(\''+p.id+'\',this)"> '+
-      '<span style="font-size:12px;font-weight:700;color:'+(on?'#166534':'#6b7885')+'">'+(on?'🟢 Propio':'Host Co')+'</span></label></td>';
-    return '<tr><td>'+opsEsc(p.name)+'</td>'+early+deluxE+late+delux+extra+eg+pf+lug+tog+'</tr>';
+    return '<tr><td>'+opsEsc(p.name)+'</td>'+early+deluxE+late+delux+extra+eg+pf+lug+'</tr>';
   }).join('');
-  tb.innerHTML='<thead><tr><th>Propiedad</th><th style="text-align:center">Early check-in</th><th style="text-align:center">🌅 Early Deluxe</th><th style="text-align:center">Late check-out</th><th style="text-align:center">🌟 Late Deluxe</th><th style="text-align:center">Noche extra</th><th style="text-align:center">👤 Extra guest</th><th style="text-align:center">🐾 Pet fee</th><th style="text-align:center">🧳 Maletas</th><th style="text-align:center">Checkout</th></tr></thead><tbody>'+(rows||'<tr><td class="muted" style="padding:16px">No hay propiedades.</td></tr>')+'</tbody>';
+  tb.innerHTML='<thead><tr><th>Propiedad</th><th style="text-align:center">Early check-in</th><th style="text-align:center">🌅 Early Deluxe</th><th style="text-align:center">Late check-out</th><th style="text-align:center">🌟 Late Deluxe</th><th style="text-align:center">Noche extra</th><th style="text-align:center">👤 Extra guest</th><th style="text-align:center">🐾 Pet fee</th><th style="text-align:center">🧳 Maletas</th></tr></thead><tbody>'+(rows||'<tr><td class="muted" style="padding:16px">No hay propiedades.</td></tr>')+'</tbody>';
 }
 // ── Editor de tramos por hora (modal) ──
 let _tiendaTierCtx=null;
@@ -9518,12 +9513,6 @@ async function tiendaToggleExtraAuto(pid,el){
     toast('✍️ Manual — pon el precio que quieras');
   }
   tiendaInit();
-}
-async function tiendaToggleOwn(pid,el){
-  const on=el.checked;
-  const {error}=await tiendaC().from('ops_properties').update({use_own_checkout:on}).eq('id',pid);
-  if(error){ toast('Checkout: '+error.message); el.checked=!on; return; }
-  toast(on?'🟢 Checkout propio activado':'↩️ Volvió a Host Co'); tiendaInit();
 }
 // ── Arnés de prueba (manda enlace + tarjeta a TU Telegram; nada real) ──
 async function tiendaTestOpen(){
