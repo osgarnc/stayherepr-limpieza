@@ -7912,27 +7912,29 @@ async function msgUpsellSendLink(lead,kind,name){
   toast('⏳ Enlace de '+label+' en cola (2 min).'+(data.routedToCleaner?' Le pedí aprobación a la cleaner.':'')+' Revisa tu Telegram.');
 }
 // ── EQUIPO: UNA sola tabla con TODA la gente y UN menú de Rol (Dueño/Manager/Operador/Cleaner).
-// Une logins del website (profiles) + gente de Telegram (ops_cleaners), vinculados por staff_id.
+// Une logins del website (profiles) + gente de Telegram (ops_cleaners) por ops_cleaners.profile_id,
+// así cada persona real sale en UNA sola fila y el toggle Activo controla ambos accesos.
 async function msgLoadCleaners(){
   const tb=document.getElementById('msgCleanersTable');
   const [cl,pr]=await Promise.all([
-    msgC().from('ops_cleaners').select('id,name,telegram_chat_id,phone,active,property_ids,accepts_charges,can_operate').order('name'),
-    msgC().from('profiles').select('id,display_name,role,active,staff_id')
+    msgC().from('ops_cleaners').select('id,name,telegram_chat_id,phone,active,property_ids,accepts_charges,can_operate,profile_id').order('name'),
+    msgC().from('profiles').select('id,display_name,role,active')
   ]);
   if(cl.error){tb.innerHTML='<tbody><tr><td class="muted" style="padding:16px">No se pudo cargar. ('+opsEsc(cl.error.message)+')</td></tr></tbody>';return;}
   const cleaners=cl.data||[], profiles=(pr&&pr.data)||[];
   window._cleaners={}; for(const c of cleaners) window._cleaners[c.id]=c;
-  const profByStaff={}; profiles.forEach(p=>{ if(p.staff_id) profByStaff[p.staff_id]=p; });
+  const profById={}; profiles.forEach(p=>profById[p.id]=p);
   const usedProf=new Set();
   const people=[];
-  // 1) Gente de Telegram (con su login vinculado, si lo tiene)
-  cleaners.forEach(c=>{ const p=profByStaff[c.id]||null; if(p) usedProf.add(p.id);
+  // 1) Persona de Telegram (con su login vinculado por profile_id, si lo tiene)
+  cleaners.forEach(c=>{ const p=c.profile_id?profById[c.profile_id]:null; if(p) usedProf.add(p.id);
     people.push({name:c.name, cleanerId:c.id, profileId:p?p.id:null, email:p?p.display_name:null, tg:c.telegram_chat_id,
-      props:(c.property_ids||[]).length, accepts:c.accepts_charges, canOp:c.can_operate, active:c.active, profRole:p?p.role:null}); });
-  // 2) Logins sin fila de Telegram (p.ej. los dueños)
-  profiles.forEach(p=>{ if(usedProf.has(p.id))return; if(p.staff_id && window._cleaners[p.staff_id])return;
+      props:(c.property_ids||[]).length, accepts:c.accepts_charges, canOp:c.can_operate,
+      active:c.active, profActive:p?p.active:null, profRole:p?p.role:null}); });
+  // 2) Logins sueltos (sin fila de Telegram), p.ej. los dueños
+  profiles.forEach(p=>{ if(usedProf.has(p.id))return;
     people.push({name:p.display_name||'(sin nombre)', cleanerId:null, profileId:p.id, email:p.display_name, tg:null,
-      props:null, accepts:false, canOp:false, active:p.active, profRole:p.role}); });
+      props:null, accepts:false, canOp:false, active:p.active, profActive:p.active, profRole:p.role}); });
   window._team=people;
   const viewerIsOwner=session&&session.role==='owner';
   const roleOf=x=> x.profRole==='owner'?'owner' : x.profRole==='admin'?'manager' : (x.canOp?'operador':'cleaner');
@@ -7944,7 +7946,8 @@ async function msgLoadCleaners(){
     const acc=(x.email?('📧 '+opsEsc(x.email)):'')+(x.email&&x.tg?'<br>':'')+(x.tg?('📱 '+opsEsc(x.tg)):'');
     const propCell=x.cleanerId?('<button class="btn ghost sm" onclick="msgCleanerProps(\''+x.cleanerId+'\')">'+(x.props?('🏠 '+x.props):'⚠️ 0')+'</button>'):'<span class="muted">—</span>';
     const cobros=x.cleanerId?('<label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer" title="Única persona que acepta los cargos y recibe el digest de las 6am (exclusivo)."><input type="checkbox" '+(x.accepts?'checked':'')+' onchange="msgSetChargeManager(\''+x.cleanerId+'\',this)"> <span style="font-size:12px;font-weight:700;color:'+(x.accepts?'#7c3aed':'#9ca3af')+'">'+(x.accepts?'💳':'—')+'</span></label>'):'<span class="muted">—</span>';
-    const estado=x.cleanerId?('<label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" '+(x.active?'checked':'')+' onchange="msgToggleCleaner(\''+x.cleanerId+'\',this)"> <span style="font-size:12px;font-weight:700;color:'+(x.active?'#166534':'#92400e')+'">'+(x.active?'Activo':'Inactivo')+'</span></label>'):(x.active?'<span class="pill approved">Activo</span>':'<span class="pill rejected">Inactivo</span>');
+    const activeNow=x.cleanerId?x.active:x.profActive;
+    const estado='<label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" '+(activeNow?'checked':'')+' '+(locked?'disabled':'')+' onchange="msgSetActive('+idx+',this.checked)"> <span style="font-size:12px;font-weight:700;color:'+(activeNow?'#166534':'#92400e')+'">'+(activeNow?'Activo':'Inactivo')+'</span></label>';
     const del=x.cleanerId?('<button class="btn ghost sm" onclick="msgDeleteCleaner(\''+x.cleanerId+'\',\''+opsEsc(x.name).replace(/\x27/g,"")+'\')">Borrar</button>'):'<span class="muted" style="font-size:12px">—</span>';
     return '<tr'+(locked?' style="opacity:.6"':'')+'>'+
       '<td><b>'+opsEsc(x.name)+'</b>'+(rowIsOwner?' 👑':'')+'</td>'+
@@ -8008,6 +8011,15 @@ async function msgToggleCleaner(id,el){
 }
 // Cobros (accepts_charges): quien ACEPTA los cargos y recibe el digest de las 6am. Es exclusivo —
 // activar a uno apaga a los demás. Si se apaga sin activar otro, nadie recibe las tarjetas de cargo.
+async function msgSetActive(idx,on){
+  // Activa/desactiva a la persona en AMBOS accesos (Telegram + login del website) si los tiene.
+  const x=(window._team||[])[idx]; if(!x){ msgLoadCleaners(); return; }
+  let err=null;
+  if(x.cleanerId){ const {error}=await msgC().from('ops_cleaners').update({active:on}).eq('id',x.cleanerId); err=err||error; }
+  if(x.profileId){ const {error}=await msgC().from('profiles').update({active:on}).eq('id',x.profileId); err=err||error; }
+  if(err){ toast('Estado: '+err.message); } else { toast(on?'✅ Activado':'⏸️ Desactivado'); }
+  msgLoadCleaners();
+}
 async function msgSetTeamRole(idx,val){
   // UN solo selector para los 4 roles. Enruta al sistema correcto:
   //  Dueño/Manager = website (profiles.role) → necesita cuenta de login.
