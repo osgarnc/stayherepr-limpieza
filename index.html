@@ -4325,6 +4325,30 @@ async function recCargarVendors(){
 // Cuentas de gasto de QuickBooks, para decirle al bill del dueño a qué cuenta
 // acreditarle cada gasto que se le cobró.
 let recCuentas=[];
+// La lista COMPLETA, sin filtrar, y las cuentas que el bill de la cleaner usa
+// por su cuenta. Hacen falta para poder ofrecer la de la retención aunque su
+// tipo no pase el filtro.
+let recCuentasTodas=[],ctaRetencion='',ctaServicio='',ctaMaterial='';
+/* Qué cuenta se le puede poner a un gasto o a un descuento.
+   OJO con los tipos de QuickBooks: vienen CON ESPACIOS ("Other Current
+   Liability", "Other Current Asset"). Antes esto decía /othercurrentliab/ sin
+   espacios, así que esa rama nunca calzaba y NINGUNA cuenta de pasivo salía en
+   el menú — por eso no aparecía la de la retención del 10%, que es un pasivo
+   (se le debe a Hacienda, no a la cleaner). */
+function recCuentaUtil(c){
+  return /expense|cost of goods|other\s*current\s*(liab|asset)/i.test(String((c&&c.type)||''));
+}
+function recGuardaCuentas(d){
+  const todas=(d&&d.cuentas)||[];
+  if(todas.length){
+    recCuentasTodas=todas.slice();
+    recCuentas=todas.filter(recCuentaUtil)
+      .sort(function(a,b){return String(a.full||a.name).localeCompare(String(b.full||b.name));});
+  }
+  if(d&&d.cta_retencion)ctaRetencion=String(d.cta_retencion);
+  if(d&&d.cta_servicio)ctaServicio=String(d.cta_servicio);
+  if(d&&d.cta_material)ctaMaterial=String(d.cta_material);
+}
 // `luego` es para quien pide las cuentas desde otra pantalla (el modal de
 // editar un gasto): repinta lo suyo en vez de la tabla de gastos del dueño.
 async function recCargarCuentas(luego){
@@ -4332,9 +4356,7 @@ async function recCargarCuentas(luego){
     const r=await sb.functions.invoke('cont-qbo',{body:{action:'catalogo'}});
     const d=r.data||{};
     if(!d.ok)return;
-    recCuentas=(d.cuentas||[]).filter(function(c){
-      return /expense|cost of goods/i.test(String(c.type||''));
-    }).sort(function(a,b){return String(a.full||a.name).localeCompare(String(b.full||b.name));});
+    recGuardaCuentas(d);
     if(d.proveedores&&d.proveedores.length&&!recVendors.length)recVendors=d.proveedores;
     if(recCuentas.length){
       if(typeof luego==='function')luego();
@@ -4345,7 +4367,8 @@ async function recCargarCuentas(luego){
 // El nombre de una cuenta de gasto de QuickBooks, para los renglones del bill.
 function ctaNombre(id){
   if(!id)return '';
-  const c=recCuentas.find(function(x){return String(x.id)===String(id);});
+  const c=recCuentas.find(function(x){return String(x.id)===String(id);})
+       || recCuentasTodas.find(function(x){return String(x.id)===String(id);});
   return c?String(c.full||c.name):'';
 }
 async function setOwnerVendor(id,el){
@@ -6433,9 +6456,7 @@ async function clCargarQbo(){
       if((d.clases||[]).length)qboClases=(d.clases||[]).slice()
         .sort(function(a,b){return String(a.name).localeCompare(String(b.name));});
       if((d.proveedores||[]).length)recVendors=d.proveedores;
-      if((d.cuentas||[]).length)recCuentas=(d.cuentas||[]).filter(function(c){
-        return /expense|cost of goods|othercurrentliab|othercurrentasset/i.test(String(c.type||''));
-      }).sort(function(a,b){return String(a.full||a.name).localeCompare(String(b.full||b.name));});
+      recGuardaCuentas(d);
     }
     renderInvoices();
   }catch(e){ /* sin QuickBooks se sigue facturando igual */ }
@@ -6632,11 +6653,33 @@ function clDescuentoForm(k){
   const fin=weekEnd(wk);
   const _i='padding:8px 10px;border:1.5px solid var(--line);border-radius:8px;font-size:14px;width:100%';
   const hayCuentas=(recCuentas||[]).length>0;
+  // La cuenta de la retención del 10% va de PRIMERA y marcada: es la que más se
+  // usa en un descuento y la que no se encontraba entre casi mil cuentas. Se
+  // busca en la lista completa, no en la filtrada, para que salga aunque su
+  // tipo no pase el filtro.
+  const buscaCta=function(id){
+    return recCuentas.find(function(x){return String(x.id)===String(id);})
+        || recCuentasTodas.find(function(x){return String(x.id)===String(id);});
+  };
+  const cuentaOpts=function(){
+    const puesta={},out=[];
+    const mete=function(c,etq){
+      if(!c||puesta[String(c.id)])return;puesta[String(c.id)]=1;
+      out.push('<option value="'+_recAttr(c.id)+'">'+(etq||'')+_recEsc(c.full||c.name)+'</option>');
+    };
+    if(ctaRetencion)mete(buscaCta(ctaRetencion),'⭐ Retención 10% — ');
+    recCuentas.forEach(function(c){mete(c);});
+    return out.join('');
+  };
   const cuentaHtml=hayCuentas
     ? '<div class="field"><label>Cuenta de QuickBooks</label><select id="dsCta" style="'+_i+'">'+
-        '<option value="">— escoge la cuenta —</option>'+
-        recCuentas.map(function(c){return '<option value="'+_recAttr(c.id)+'">'+_recEsc(c.full||c.name)+'</option>';}).join('')+
-      '</select></div>'
+        '<option value="">— escoge la cuenta —</option>'+cuentaOpts()+
+      '</select>'+
+      (ctaRetencion&&buscaCta(ctaRetencion)
+        ? '<p class="muted" style="font-size:11.5px;margin:4px 0 0">La ⭐ es la misma cuenta donde el bill pone la retención del 10%: '+
+          'úsala cuando le estés cobrando un 10% que no se le retuvo a tiempo.</p>'
+        : '')+
+      '</div>'
     : '<div class="note" style="margin-bottom:10px;border-color:var(--danger);color:var(--danger)">'+
       '⚠️ No tengo la lista de cuentas de QuickBooks (hace falta acceso a Reconciliación). '+
       'Puedes guardar el descuento igual, pero <b>alguien con ese acceso tiene que ponerle la cuenta</b> '+
