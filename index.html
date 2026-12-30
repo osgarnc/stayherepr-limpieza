@@ -1170,6 +1170,7 @@ async function loadAll(){
     return {id:s.id,type:'expense',staff:s.professional_id,date:s.date,prop:s.property_id,desc:s.expense_desc||'',
       amount:Number(s.total),base:(s.amount_base==null?null:Number(s.amount_base)),ivu:(s.ivu==null?null:Number(s.ivu)),
       cta:s.qbo_account_id||'',
+      deduccion:!!s.is_deduction,
       receipt:s.receipt_photo,customLines:s.custom_lines||null,status:s.status,paid:s.paid,archivedAt:s.archived_at};
   });
 }
@@ -1934,14 +1935,18 @@ function renderMyInvoices(){
   if(!keys.length){el.innerHTML='<p class="muted" style="text-align:center;padding:20px">Aún no tienes facturas aprobadas.</p>';return;}
   el.innerHTML=keys.map(wk=>{
     const list=groups[wk];let svc=0,exp=0;
-    list.forEach(s=>{if(s.type==='service')s.items.forEach(i=>svc+=itemTotal(i));else {svc+=expServices(s);exp+=expMaterials(s);}});
-    const tax=svc*0.10,total=svc-tax+exp;const paid=list.every(s=>s.paid);const k=wk+'|'+currentStaff;
+    let dsc=0;
+    list.forEach(s=>{if(s.type==='service')s.items.forEach(i=>svc+=itemTotal(i));
+      else if(esDesc(s))dsc+=Number(s.amount||0);
+      else {svc+=expServices(s);exp+=expMaterials(s);}});
+    const tax=svc*0.10,total=svc-tax+exp+dsc;const paid=list.every(s=>s.paid);const k=wk+'|'+currentStaff;
     return '<div class="inv">'+
       '<div class="inv-head"><div><div class="who">'+weekLabel(wk)+'</div><div class="muted" style="font-size:12px;margin-top:2px">'+wk+' al '+weekEnd(wk)+'</div></div>'+
         '<span class="pill '+(paid?'paid':'approved')+'">'+(paid?'Pagada':'Por pagar')+'</span></div>'+
       '<div class="inv-line"><span>Servicios (bruto)</span><span>'+money(svc)+'</span></div>'+
       '<div class="inv-line"><span style="color:var(--danger)">Taxes (−10%)</span><span style="color:var(--danger)">−'+money(tax)+'</span></div>'+
       (exp>0?'<div class="inv-line"><span>Gastos (reembolso)</span><span>'+money(exp)+'</span></div>':'')+
+      (dsc?'<div class="inv-line"><span style="color:var(--danger)">Descuentos</span><span style="color:var(--danger)">'+money(dsc)+'</span></div>':'')+
       '<div class="inv-line tot"><span>Total a pagar</span><span>'+money(total)+'</span></div>'+
       '<button class="btn sm ghost block" style="margin-top:10px" onclick="printInvoice(\''+k+'\')">⬇️ Descargar factura</button>'+
     '</div>';
@@ -2404,7 +2409,7 @@ function renderTrash(){
   const iEl=document.getElementById('trashInfo');if(iEl)iEl.textContent=trash.length+' en papelera';
   const rows=trash.map(s=>{
     const isFree=!!s.customLines;
-    const tipo=s.type==='service'?'Servicio':(isFree?'Factura libre':'Gasto');
+    const tipo=s.type==='service'?'Servicio':(esDesc(s)?'Descuento':(isFree?'Factura libre':'Gasto'));
     const detalle=s.type==='service'?'':(isFree?(s.desc&&s.desc!=='Factura libre'?s.desc:'(varios renglones)'):(s.desc+(s.prop?' · '+propName(s.prop):'')));
     const when=s.deletedAt?String(s.deletedAt).slice(0,10):'';
     return '<tr>'+
@@ -5829,9 +5834,12 @@ function renderExpenses(){
     return '<span class="pill pending">Pendiente</span>';};
   const rows=list.map(s=>{
     const isFree=!!s.customLines;
-    const tipo=isFree?'Factura libre':'Reembolso';
-    const detalle=isFree?(s.desc&&s.desc!=='Factura libre'?s.desc:'(varios renglones)'):(s.desc+(s.prop?' · '+propName(s.prop):''));
-    const evid='<span class="proof-link" onclick="viewReceipt(\''+s.id+'\')">'+(isFree?'Ver detalle':'Ver recibo')+'</span>';
+    const esD=esDesc(s);
+    const tipo=esD?'Descuento':(isFree?'Factura libre':'Reembolso');
+    const detalle=esD?(s.desc+' · '+(s.cta?(ctaNombre(s.cta)||'cuenta '+s.cta):'⚠️ sin cuenta'))
+      :(isFree?(s.desc&&s.desc!=='Factura libre'?s.desc:'(varios renglones)'):(s.desc+(s.prop?' · '+propName(s.prop):'')));
+    const evid=esD?'<span class="muted" style="font-size:12px">se le resta</span>'
+      :'<span class="proof-link" onclick="viewReceipt(\''+s.id+'\')">'+(isFree?'Ver detalle':'Ver recibo')+'</span>';
     return '<tr>'+
       '<td><span class="avatar">'+initials(staffName(s.staff))+'</span>'+staffName(s.staff)+'</td>'+
       '<td>'+s.date+'</td>'+
@@ -6359,11 +6367,21 @@ function renderInvoices(){
   if(!keys.length){el.innerHTML='<p class="muted" style="text-align:center;padding:20px">'+(invoiceView==='paid'?'Aún no hay facturas pagadas.':'No hay facturas por pagar 🎉')+'</p>';return;}
   el.innerHTML=keys.map(k=>{
     const parts=k.split('|');const wk=parts[0],sid=parts[1];const list=groups[k];
-    let svc=0,exp=0;
+    let svc=0,exp=0,dsc=0;
     const lines=list.map(s=>{
       if(s.type==='service'){const st=subTotal(s);svc+=st;
         const detail=s.items.map(function(i){const ex=extrasLabel(i);return '<div class="muted" style="font-size:11px;padding-left:14px;line-height:1.6">↳ '+propName(i.prop)+': base '+money(i.rate)+(ex.length?' · '+ex.join(' · '):'')+' = <b>'+money(itemTotal(i))+'</b>'+(i.minutes!=null?' · ⏱ '+relojTexto(i.minutes)+' ('+money(itemTotal(i)/(i.minutes/60))+'/h)':'')+'</div>';}).join('');
         return '<div class="inv-line"><span>Servicio · '+s.items.map(i=>propName(i.prop)).join(', ')+' <span class="muted">('+s.date+')</span> <span class="proof-link" style="font-size:11px" onclick="returnOneToInbox(\''+s.id+'\',true)">↩️ Regresar</span></span><span>'+money(st)+'</span></div>'+detail;}
+      // Un descuento no es un gasto reembolsable: va en su propio renglón, en
+      // rojo, y con la cuenta que Ingrid le escogió a la vista.
+      if(esDesc(s)){
+        dsc+=Number(s.amount||0);
+        return '<div class="inv-line"><span style="color:var(--danger)">Descuento · '+_recEsc(s.desc||'')+
+          (s.cta?(ctaNombre(s.cta)?' <span class="muted" style="font-size:11px">('+_recEsc(ctaNombre(s.cta).split(':').pop())+')</span>':'')
+                :' <span style="font-size:11px">⚠️ sin cuenta</span>')+
+          ' <span class="muted">('+s.date+')</span> <span class="proof-link" style="font-size:11px" onclick="clBorrarDescuento(\''+s.id+'\')">🗑️ Quitar</span></span>'+
+          '<span style="color:var(--danger)">'+money(s.amount)+'</span></div>';
+      }
       svc+=expServices(s);exp+=expMaterials(s);const glbl=s.customLines?('Factura libre'+(s.desc&&s.desc!=='Factura libre'?' · '+s.desc:'')):('Gasto · '+s.desc);return '<div class="inv-line"><span>'+glbl+' <span class="muted">('+s.date+')</span> <span class="proof-link" style="font-size:11px" onclick="returnOneToInbox(\''+s.id+'\',true)">↩️ Regresar</span></span><span>'+money(s.amount)+'</span></div>';
     }).join('');
     const paid=list.every(s=>s.paid);
@@ -6375,10 +6393,12 @@ function renderInvoices(){
       '</div>'+lines+
       '<div class="inv-line"><span class="muted">Servicios</span><span>'+money(svc)+'</span></div>'+
       '<div class="inv-line"><span class="muted">Gastos reembolsables</span><span>'+money(exp)+'</span></div>'+
-      '<div class="inv-line tot"><span>Total bisemana</span><span>'+money(svc+exp)+'</span></div>'+
+      (dsc?'<div class="inv-line"><span class="muted" style="color:var(--danger)">Descuentos</span><span style="color:var(--danger)">'+money(dsc)+'</span></div>':'')+
+      '<div class="inv-line tot"><span>Total bisemana</span><span>'+money(svc+exp+dsc)+'</span></div>'+
       '<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">'+
         '<button class="btn sm ghost" onclick="printInvoice(\''+k+'\')">⬇️ Descargar factura</button>'+
         '<button class="btn sm" onclick="photoReport(\''+k+'\')">📸 Reporte de fotos</button>'+
+        (paid?'':'<button class="btn sm ghost" onclick="clDescuentoForm(\''+k+'\')">➖ Descuento</button>')+
         '<button class="btn sm coral" onclick="sendArchive(\''+k+'\')">✉️ Enviar a la lista</button>'+
         (paid?'':'<button class="btn sm gold" onclick="markPaid(\''+k+'\')">Marcar pagada</button>')+
         // El bill en QuickBooks: un bill por cleaner por bisemana, con la
@@ -6502,6 +6522,10 @@ async function setCatCuenta(nombre,el){
 function clLineasBill(wk,sid){
   const list=subs.filter(function(s){return s.status==='approved'&&weekKey(s.date)===wk&&s.staff===sid;});
   const svc={},exp={},veces={};
+  // Los descuentos NO se agrupan con los materiales: cada uno lleva su propio
+  // renglón con el concepto que escribió Ingrid, para que en QuickBooks se lea
+  // "Retención 10% no retenida en noviembre" y no "Office · materiales".
+  const descL=[];
   const mete=function(d,prop,cta,cat,amt){
     const k=(prop||'')+'|'+(cta||'')+'|'+(cat||'');
     d[k]=(d[k]||0)+amt;
@@ -6518,6 +6542,13 @@ function clLineasBill(wk,sid){
         const cat=l.category||'';
         mete(l.svc?svc:exp,l.prop,cat?(catCuenta[cat]||''):'',cat,amt);
       });
+    } else if(esDesc(s)){
+      const monto=Math.round(Number(s.amount||0)*100)/100; // ya viene negativo
+      if(Math.abs(monto)>=0.005){
+        descL.push({property_id:s.prop||null,account_id:s.cta||null,kind:'exp',
+          label:s.prop?propName(s.prop):'Office',
+          amount:monto,description:String(s.desc||'Descuento')});
+      }
     } else {
       // La cuenta que Ingrid le puso al gasto manda; si no le puso ninguna,
       // la función de QuickBooks la manda a materiales de limpieza.
@@ -6542,12 +6573,24 @@ function clLineasBill(wk,sid){
     });
   };
   armar(svc,'svc');armar(exp,'exp');
-  return salida;
+  return salida.concat(descL);
 }
 async function clBillQbo(k){
   const parts=k.split('|'),wk=parts[0],sid=parts[1];
   const lineas=clLineasBill(wk,sid);
   if(!lineas.length){toast('Esa factura no tiene renglones');return;}
+  // Un descuento sin cuenta se le iría a materiales de limpieza por defecto, que
+  // es justo lo que no es. Mejor pararlo aquí que arreglarlo en QuickBooks.
+  const dSinCta=subs.filter(function(s){
+    return s.status==='approved'&&weekKey(s.date)===wk&&s.staff===sid&&esDesc(s)&&!s.cta;});
+  if(dSinCta.length){
+    alert('Todavía no se puede:\n\n⚠︎ '+dSinCta.length+' descuento(s) sin cuenta de QuickBooks:\n'+
+      dSinCta.map(function(s){return '   · '+(s.desc||'')+'   '+money(s.amount);}).join('\n')+
+      '\n\nQuítalo y vuélvelo a meter con su cuenta.');
+    return;
+  }
+  const dTot=descTotal(subs.filter(function(s){
+    return s.status==='approved'&&weekKey(s.date)===wk&&s.staff===sid;}));
   toast('Revisando con QuickBooks…');
   const ver=await sb.functions.invoke('cont-qbo',{body:{action:'bill_cleaner',
     professional_id:sid,week:wk,lineas:lineas,preview:true}});
@@ -6561,7 +6604,8 @@ async function clBillQbo(k){
     weekLabel(wk)+'  ·  fecha '+x.txn_date+'  ·  '+x.doc_number+'\n\n'+
     'Servicio      '+money(x.servicios)+'\n'+
     'Retención 10% −'+money(x.retencion)+'\n'+
-    'Materiales    '+money(x.materiales)+'\n'+
+    'Materiales    '+money(x.materiales-dTot)+'\n'+
+    (dTot?'Descuentos    '+money(dTot)+'\n':'')+
     'TOTAL         '+money(x.total)+'\n\n'+
     x.lineas+' línea(s), una por propiedad.'))return;
   toast('Creando en QuickBooks…');
@@ -6573,6 +6617,78 @@ async function clBillQbo(k){
   renderInvoices();
   alert('Listo: bill '+q.bill_id+' en QuickBooks por '+money((q.plan||{}).total)+
     (q.adoptado?'\n(ya existía, se adoptó en vez de duplicarlo)':''));
+}
+/* ---------- DESCUENTO A UNA CLEANER (lo mete Ingrid) ----------
+   Un gasto administrativo que se le resta a la cleaner en SU factura: la
+   retención que no se le retuvo a tiempo, un adelanto, un material que se le
+   cobra. Ella escribe el concepto y el monto y ESCOGE LA CUENTA de QuickBooks;
+   aquí no hay nada fijo, así que sirve para lo que sea sin tocar el código.
+
+   Se guarda como un gasto aprobado de esa bisemana con el total en NEGATIVO
+   (ver esDesc/descTotal). Entra directo a la factura, sin pasar por la bandeja
+   de aprobación: lo está metiendo quien aprueba. */
+function clDescuentoForm(k){
+  const parts=k.split('|'),wk=parts[0],sid=parts[1];
+  const fin=weekEnd(wk);
+  const _i='padding:8px 10px;border:1.5px solid var(--line);border-radius:8px;font-size:14px;width:100%';
+  const hayCuentas=(recCuentas||[]).length>0;
+  const cuentaHtml=hayCuentas
+    ? '<div class="field"><label>Cuenta de QuickBooks</label><select id="dsCta" style="'+_i+'">'+
+        '<option value="">— escoge la cuenta —</option>'+
+        recCuentas.map(function(c){return '<option value="'+_recAttr(c.id)+'">'+_recEsc(c.full||c.name)+'</option>';}).join('')+
+      '</select></div>'
+    : '<div class="note" style="margin-bottom:10px;border-color:var(--danger);color:var(--danger)">'+
+      '⚠️ No tengo la lista de cuentas de QuickBooks (hace falta acceso a Reconciliación). '+
+      'Puedes guardar el descuento igual, pero <b>alguien con ese acceso tiene que ponerle la cuenta</b> '+
+      'antes de crear el bill.</div>';
+  openModal('➖ Descuento a '+staffName(sid)+' · '+weekLabel(wk),
+    '<p class="muted" style="font-size:13px;margin-top:0">Se le <b>resta</b> a esta factura. '+
+      'Para lo que sea: una retención que no se le retuvo, un adelanto, un material que se le cobra.</p>'+
+    '<div class="field"><label>Fecha</label><input id="dsFecha" type="date" value="'+fin+'" min="'+wk+'" max="'+fin+'" style="'+_i+'"></div>'+
+    '<div class="field"><label>Concepto</label><input id="dsDesc" placeholder="Ej: Retención 10% no retenida en noviembre" style="'+_i+'"></div>'+
+    '<div class="field"><label>Monto a descontar</label><input id="dsMonto" type="number" step="0.01" min="0" placeholder="0.00" style="'+_i+'"></div>'+
+    cuentaHtml+
+    '<div class="field"><label>Propiedad (opcional)</label><select id="dsProp" style="'+_i+'">'+flPropOptions('')+'</select>'+
+      '<p class="muted" style="font-size:11.5px;margin:4px 0 0">Sin propiedad va a la clase <b>Office</b>, que es lo normal en un gasto administrativo.</p></div>'+
+    '<button class="btn block" style="margin-top:12px" onclick="clGuardarDescuento(\''+wk+'\',\''+sid+'\')">Guardar descuento</button>');
+}
+async function clGuardarDescuento(wk,sid){
+  const g=function(id){const el=document.getElementById(id);return el?el.value:'';};
+  const desc=String(g('dsDesc')).trim();
+  const monto=Math.round((parseFloat(g('dsMonto'))||0)*100)/100;
+  const fecha=g('dsFecha')||weekEnd(wk);
+  const cta=g('dsCta')||null;
+  const prop=g('dsProp')||null;
+  if(!desc){toast('Ponle un concepto');return;}
+  if(!(monto>0)){toast('El monto tiene que ser mayor que cero');return;}
+  // La fecha manda en qué bisemana cae: fuera de rango se iría a otra factura.
+  if(weekKey(fecha)!==wk){toast('Esa fecha cae en otra bisemana');return;}
+  if(!confirm('¿Descontarle '+money(monto)+' a '+staffName(sid)+'?\n\n'+desc+
+    '\n'+(cta?('Cuenta: '+ctaNombre(cta)):'⚠️ SIN CUENTA de QuickBooks')+
+    '\n'+(prop?('Propiedad: '+propName(prop)):'Sin propiedad (clase Office)')))return;
+  toast('Guardando…');
+  const {error}=await sb.from('submissions').insert({
+    type:'expense',professional_id:sid,date:fecha,
+    // NEGATIVO: así lo resta sola toda la matemática que ya existe.
+    total:-monto,
+    expense_desc:desc,property_id:prop,qbo_account_id:cta,
+    is_deduction:true,status:'approved'});
+  if(error){console.error(error);toast('No se pudo guardar (¿corriste fase-descuentos-cleaners.sql?)');return;}
+  document.querySelectorAll('.overlay').forEach(function(o){o.remove();});
+  await loadAll();renderOffice();
+  toast('Descuento de '+money(monto)+' aplicado');
+}
+async function clBorrarDescuento(id){
+  const s=subs.find(function(x){return x.id===id;});
+  if(!s)return;
+  // A la Papelera, como todo lo demás: un ajuste de plata no se borra sin
+  // dejar rastro, y si fue por error se restaura desde ahí.
+  if(!confirm('¿Quitar este descuento de la factura?\n\n'+(s.desc||'')+'   '+money(s.amount)+
+    '\n\nVa a la 🗑️ Papelera; desde ahí lo puedes restaurar.'))return;
+  const {error}=await sb.from('submissions')
+    .update({deleted_at:new Date().toISOString()}).eq('id',id);
+  if(error){console.error(error);toast('No se pudo quitar');return;}
+  await loadAll();renderOffice();toast('Descuento quitado (está en la Papelera)');
 }
 function distSummary(){
   const active=distribution.filter(d=>d.active);
@@ -6604,6 +6720,9 @@ function printInvoice(k){const parts=k.split('|');const wk=parts[0],sid=parts[1]
   const list=subs.filter(s=>s.status==='approved'&&weekKey(s.date)===wk&&s.staff===sid).sort((a,b)=>a.date<b.date?-1:1);
   const esc=x=>String(x||'').replace(/&/g,'&amp;').replace(/</g,'&lt;');
   const byProp={};let servicesGross=0;const expenses=[];let expensesTotal=0;const svcExtra=[];
+  // Los descuentos van aparte: no son un gasto que se le reembolsa, son plata
+  // que se le resta. Mezclarlos con los reembolsos deja la factura mintiendo.
+  const descs=[];let descsTotal=0;
   list.forEach(s=>{
     if(s.type==='service'){
       s.items.forEach(i=>{const t=itemTotal(i);servicesGross+=t;const ex=extrasLabel(i);
@@ -6613,10 +6732,13 @@ function printInvoice(k){const parts=k.split('|');const wk=parts[0],sid=parts[1]
       (s.customLines.lines||[]).forEach(l=>{const amt=Number(l.amount||0);
         if(l.svc){servicesGross+=amt;svcExtra.push({date:l.date||s.date,desc:l.desc,prop:l.prop?propName(l.prop):'',cat:l.category||'',amount:amt});}
         else{expensesTotal+=amt;expenses.push({date:l.date||s.date,desc:l.desc,prop:l.prop?propName(l.prop):'',cat:l.category||'',amount:amt});}});
+    } else if(esDesc(s)){ descsTotal+=Number(s.amount||0);
+      descs.push({date:s.date,desc:s.desc,prop:s.prop?propName(s.prop):'',amount:Number(s.amount||0)});
     } else { expensesTotal+=s.amount;
       expenses.push({date:s.date,desc:s.desc,prop:propName(s.prop),amount:s.amount,base:s.base,ivu:s.ivu}); }
   });
-  const tax=servicesGross*0.10,servicesNet=servicesGross-tax,total=servicesNet+expensesTotal;
+  // El descuento NO baja la base del 10%: la retención es sobre los servicios.
+  const tax=servicesGross*0.10,servicesNet=servicesGross-tax,total=servicesNet+expensesTotal+descsTotal;
   const propRows=Object.keys(byProp).map(pid=>{const pr=byProp[pid];
     return pr.lines.map(l=>'<tr><td>'+l.date+'</td><td>'+esc(pr.name)+(l.ex.length?' <span style="color:#3A5249;font-size:11px">('+esc(l.ex.join(', '))+')</span>':'')+'</td><td class="r">'+money(l.t)+'</td></tr>').join('')+
       '<tr><td></td><td style="text-align:right;font-weight:700">Subtotal '+esc(pr.name)+'</td><td class="r" style="font-weight:700">'+money(pr.subtotal)+'</td></tr>';
@@ -6626,7 +6748,8 @@ function printInvoice(k){const parts=k.split('|');const wk=parts[0],sid=parts[1]
   // El IVU se muestra aparte: es el app el que lo calcula, no la limpiadora.
   const ivuTxt=e=>(e.base==null?'':' <span style="color:#3A5249;font-size:11px">('+money(e.base)+(Number(e.ivu)>0?' + IVU '+money(e.ivu):' sin IVU')+')</span>');
   const expRows=expenses.map(e=>'<tr><td>'+e.date+'</td><td>Reembolso — '+esc(e.desc)+(e.prop?' ('+esc(e.prop)+')':'')+catTxt(e.cat)+ivuTxt(e)+'</td><td class="r">'+money(e.amount)+'</td></tr>').join('');
-  const rows=propRows+svcExtraRows+expRows;
+  const descRows=descs.map(e=>'<tr><td>'+e.date+'</td><td style="color:#C0492E">Descuento — '+esc(e.desc)+(e.prop?' ('+esc(e.prop)+')':'')+'</td><td class="r" style="color:#C0492E">'+money(e.amount)+'</td></tr>').join('');
+  const rows=propRows+svcExtraRows+expRows+descRows;
   // Subtotales por PROPIEDAD y categoría (de los renglones de factura libre que la traen),
   // para entrarlos fácil al programa de contabilidad.
   const byPropCat={};svcExtra.concat(expenses).forEach(function(e){if(e.cat){var pk=e.prop||'(Sin propiedad)';(byPropCat[pk]=byPropCat[pk]||{})[e.cat]=(byPropCat[pk][e.cat]||0)+Number(e.amount||0);}});
@@ -6683,6 +6806,7 @@ catBlock+
 '<tr><td style="color:#C0492E">Taxes (−10% servicios)</td><td class="r" style="color:#C0492E">−'+money(tax)+'</td></tr>'+
 '<tr><td>Servicios netos</td><td class="r">'+money(servicesNet)+'</td></tr>'+
 (expensesTotal>0?'<tr><td>Gastos reembolsables (completo)</td><td class="r">'+money(expensesTotal)+'</td></tr>':'')+
+(descsTotal?'<tr><td style="color:#C0492E">Descuentos</td><td class="r" style="color:#C0492E">'+money(descsTotal)+'</td></tr>':'')+
 '<tr class="tot"><td>TOTAL A PAGAR</td><td class="r">'+money(total)+'</td></tr>'+
 '</table></div>'+
 '<div class="foot">Factura generada por Stay Here PR · Servicios de Limpieza. Todos los renglones fueron aprobados con evidencia fotográfica (antes/después) y recibos archivados.<div class="pay"><b>Gracias por su trabajo.</b></div></div>'+
@@ -7195,7 +7319,7 @@ async function deleteUserAccount(id){
 function createUser(){toast('Las cuentas se crean solas en la pantalla de acceso (Crear cuenta nueva). Aquí las activas y les asignas rol/perfil.');}
 
 function allRows(){return subs.map(s=>{const isSvc=s.type==='service';
-  return {id:s.id,tipo:isSvc?'Servicio':'Gasto',persona:staffName(s.staff),fecha:s.date,semana:weekKey(s.date),
+  return {id:s.id,tipo:isSvc?'Servicio':(esDesc(s)?'Descuento':'Gasto'),persona:staffName(s.staff),fecha:s.date,semana:weekKey(s.date),
     detalle:isSvc?s.items.map(i=>propName(i.prop)+(i.damage?' [DAÑO: '+i.damage+']':'')).join('; '):s.desc+' ('+propName(s.prop)+')',
     monto:isSvc?subTotal(s):s.amount,estado:s.status,pagada:s.paid?'Sí':'No',
     evidencia:isSvc?s.items.map(i=>'antes_'+s.id+'_'+i.prop+'.jpg; despues_'+s.id+'_'+i.prop+'.jpg'+(i.damagePhoto?'; dano_'+s.id+'_'+i.prop+'.jpg':'')).join(' | '):'recibo_'+s.id+'.jpg'};
@@ -7233,6 +7357,24 @@ function subSearchText(s){
   return (staffName(s.staff)+' '+s.date+' '+detalle).toLowerCase();
 }
 function searchQ(id){const e=document.getElementById(id);return (e?e.value:'').trim().toLowerCase();}
+/* ---------- DESCUENTOS A LA CLEANER ----------
+   Un gasto administrativo que se le RESTA a la cleaner en su factura: una
+   retención que no se le retuvo a tiempo, un adelanto, un material que se le
+   cobra. Lo mete Ingrid desde la factura y ELLA escoge la cuenta.
+
+   Se guarda como un gasto (type 'expense') con el total en NEGATIVO y la
+   bandera is_deduction. Lo del negativo no es un truco: así toda la matemática
+   que ya existe —el neto de la bisemana, el dashboard, la factura impresa, el
+   bill de QuickBooks— lo resta sola, sin tener que acordarse de un tipo nuevo
+   en cada suma. La bandera solo sirve para enseñarlo aparte y para mandarlo a
+   QuickBooks con su propia descripción en vez de pegarlo con los materiales.
+
+   NO toca la retención del 10%: esa se calcula sobre los servicios, y un
+   descuento es un gasto. */
+function esDesc(s){return !!(s&&s.deduccion);}
+// Lo que se le descuenta a una lista de envíos. Sale NEGATIVO.
+function descTotal(list){return (list||[]).filter(esDesc)
+  .reduce(function(a,s){return a+Number(s.amount||0);},0);}
 // Factura libre: renglones marcados "servicio" llevan retención 10%; los demás son material (exento).
 function expServices(s){return (s.customLines&&s.customLines.lines)?s.customLines.lines.reduce((a,l)=>a+(l.svc?Number(l.amount||0):0),0):0;}
 function expMaterials(s){return s.customLines?(Number(s.amount||0)-expServices(s)):Number(s.amount||0);}
